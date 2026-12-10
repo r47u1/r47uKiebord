@@ -1,0 +1,18 @@
+# Dictionary sources
+
+`bn.combined` is the source of truth for the Bengali dictionary
+(`feature/ime/src/main/assets/dictionaries/bn.dict`).
+
+- Rebuilt from OPUS OpenSubtitles bn (conversational register) and
+  OPUS WikiMatrix bn / Wikipedia, merged with real unigram frequencies
+  and bigram followers. License: CC BY-SA 4.0 (see metadata header in
+  the file).
+- Build/audit tool: `tools/build_bn_dict.py` (corpus pipeline) and
+  `tools/compile_bn_dict.py` (`.combined` → `.dict` compiler, byte-identical
+  to the Rust `compile_dict`).
+- CI regenerates `bn.dict` from this file on every build
+  (`.github/workflows/test.yml`), and `dictionary-sync.yml` commits the
+  regenerated binary back to the branch.
+
+To update the dictionary, edit `bn.combined` (or rerun the pipeline) and
+push; do not edit `bn.dict` by hand.

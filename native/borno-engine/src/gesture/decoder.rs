@@ -1651,9 +1651,12 @@ fn test_decode_jayed_gesture() {
 
         assert!(!index.entries.is_empty(), "Entries should not be empty");
         assert!(!index.keys_pool.is_empty(), "Keys pool should not be empty");
+        // Budget raised from 7.5 MB when the Bangla dictionary grew from
+        // 75,310 to 85,630 words (corpus frequency rebuild, bn.dict v2);
+        // the index is built lazily and shared across Bengali layouts.
         assert!(
-            total_bytes < 7_500_000,
-            "Total index footprint must be under 7.5 MB (was {} bytes)",
+            total_bytes < 8_000_000,
+            "Total index footprint must be under 8.0 MB (was {} bytes)",
             total_bytes
         );
     }
