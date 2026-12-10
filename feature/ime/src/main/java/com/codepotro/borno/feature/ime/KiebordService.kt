@@ -72,6 +72,8 @@ import com.codepotro.borno.feature.ime.action.AutoSpaceUtils
 import com.codepotro.borno.feature.ime.action.ActionKeyVisual
 import com.codepotro.borno.feature.ime.action.CapsModeUtils
 import com.codepotro.borno.feature.ime.action.ComposingWordUtils
+import com.codepotro.borno.feature.ime.action.DeletionUndoAvailability
+import com.codepotro.borno.feature.ime.action.DeletionUndoStack
 import com.codepotro.borno.feature.ime.action.DirectDeleteHelper
 import com.codepotro.borno.feature.ime.action.InputModeResolver
 import com.codepotro.borno.feature.ime.action.SymbolModeAutoReturnState
@@ -304,7 +306,13 @@ class KiebordService : InputMethodService() {
     private var selectionAnchor: Int? = null
     private var selectionCursor: Int? = null
     private var inputSessionId by mutableIntStateOf(0)
-    private var lastDeletedBatchState by mutableStateOf<String?>(null)
+    // Undo-deletion: Kiebord's own stack of deleted text (see DeletionUndoStack).
+    // Replaces the old lastDeletedBatch string, which only covered swipe/fast
+    // delete and re-pasted the text instead of restoring it in place.
+    private val deletionUndoStack = DeletionUndoStack()
+    private var deletionUndoAvailabilityState by mutableStateOf<DeletionUndoAvailability?>(null)
+    private var deletionUndoRevision: Int = 0
+    private val undoPillMinChars: Int = 3
     private var isBornoEasyKarMode by mutableStateOf(false)
     private var bornoEasyTypedCluster by mutableStateOf("")
 
@@ -513,6 +521,9 @@ class KiebordService : InputMethodService() {
         serviceScope.launch {
             preferencesRepo.preferencesFlow.collect { prefs ->
                 preferencesState = prefs
+                if (!prefs.undoDeletionEnabled) {
+                    clearDeletionUndoHistory()
+                }
                 clipboardManager.updateAutoDeletePolicy(
                     enabled = prefs.autoDeleteRecentClips,
                     durationHours = prefs.autoDeleteRecentClipsDurationHours
@@ -820,6 +831,8 @@ class KiebordService : InputMethodService() {
                     clipboardManager = clipboardManager,
                     onPasteClip = { clipText ->
                         val ic = currentInputConnection
+                        deletionUndoStack.sealTop()
+                        deletionUndoAvailabilityState = null
                         finishComposing()
                         lastGestureCommittedWord = ""
                         isGestureAlternativeActive = false
@@ -827,7 +840,9 @@ class KiebordService : InputMethodService() {
                         updateSuggestions()
                     },
                     onOpenClipboardSettings = ::openClipboardSettings,
-                    lastDeletedBatch = lastDeletedBatchState,
+                    deletionUndoAvailability = deletionUndoAvailabilityState,
+                    onUndoDeletion = { handleUndoDeletion() },
+                    onRedoDeletion = { handleRedoDeletion() },
                     onGestureCommit = ::handleGestureCommit,
                     onGestureLivePredict = ::predictLiveGestureCandidate,
                     gestureTypingEnabled = preferencesState.gestureTypingEnabled && activeLayout.isQwertyBased(),
@@ -895,6 +910,10 @@ class KiebordService : InputMethodService() {
                     onDeleteSwipeEnd = ::handleDeleteSwipeEnd,
                     onDeleteSwipeCancel = ::handleDeleteSwipeCancel,
                     onDeleteLongPressEnd = ::handleDeleteLongPressEnd,
+                    onDeleteSwipeRightUndo = { handleUndoDeletion() },
+                    undoDeletionEnabled = preferencesState.undoDeletionEnabled &&
+                        !InputModeResolver.isPasswordField(currentEditorInfoState) &&
+                        !PredefinedLayouts.isNumberLayout(activeLayout.id),
                     fastDeleteEnabled = preferencesState.fastDeleteEnabled &&
                         !InputModeResolver.isPasswordField(currentEditorInfoState) &&
                         !PredefinedLayouts.isNumberLayout(activeLayout.id),
@@ -1026,7 +1045,7 @@ class KiebordService : InputMethodService() {
     override fun onWindowHidden() {
         stopVoiceTypingSession()
         finishComposing()
-        lastDeletedBatchState = null
+        clearDeletionUndoHistory()
         super.onWindowHidden()
         navBarInsetBottomPx = 0
         lifecycleOwner.onStop()
@@ -1044,7 +1063,8 @@ class KiebordService : InputMethodService() {
 
     private fun initializeInputSession(info: EditorInfo?, restarting: Boolean) {
         currentEditorInfoState = info
-        lastDeletedBatchState = null
+        // Never carry deleted text across editors/fields.
+        clearDeletionUndoHistory()
         val isPass = InputModeResolver.isPasswordField(info)
         if (PredefinedLayouts.isBornoEasy(activeLayout.id) && !isPass) {
             val before = currentInputConnection?.getTextBeforeCursor(10, 0)?.toString() ?: ""
@@ -1376,7 +1396,7 @@ class KiebordService : InputMethodService() {
         symbolModeAutoReturn.reset()
         lastKnownSelStart = -1
         lastKnownSelEnd = -1
-        lastDeletedBatchState = null
+        clearDeletionUndoHistory()
         super.onFinishInputView(finishingInput)
         if (::voiceInputManager.isInitialized) {
             voiceInputManager.stop()
@@ -1866,6 +1886,9 @@ class KiebordService : InputMethodService() {
             lastGestureCommittedWord = ""
             isGestureAlternativeActive = false
             lastDeleteTapTimeMs = 0L
+            // Typing between deletions breaks the coalescing run; the entry
+            // itself stays undoable until its context no longer matches.
+            deletionUndoStack.sealTop()
         }
         if (key.type != KeyType.SPACE) {
             lastSpaceTapTime = 0L
@@ -1877,7 +1900,7 @@ class KiebordService : InputMethodService() {
 
         when (key.type) {
             KeyType.CHARACTER -> {
-                lastDeletedBatchState = null
+                deletionUndoAvailabilityState = null
                 val effectiveShift = when {
                     !activeLayout.hasShiftKey() || isDedicatedNumberKey(key) -> ShiftState.UNSHIFTED
                     else -> shiftState
@@ -2137,6 +2160,10 @@ class KiebordService : InputMethodService() {
 
                 val selectedText = ic.getSelectedText(0)
                 if (!selectedText.isNullOrEmpty()) {
+                    val capture = prepareDeletionCapture(
+                        ic, selectedText.toString(),
+                        DeletionUndoStack.Kind.SELECTION, restoreSelection = true
+                    )
                     symbolModeAutoReturn.onBulkDelete()
                     val translitMgr = getTransliterationManager()
                     if (translitMgr.isComposing) {
@@ -2148,11 +2175,12 @@ class KiebordService : InputMethodService() {
                     suppressRecomposeUntilMs = SystemClock.uptimeMillis() + 250L
                     ic.finishComposingText()
                     ic.commitText("", 1)
+                    recordDeletionCapture(capture)
                     activeSuggestions = emptyList()
                     return
                 }
 
-                if (!isPass && isTransliterationLayout() && getTransliterationManager().handleDelete()) {
+                if (!isPass && isTransliterationLayout() && handleTransliterationDeleteWithCapture(ic)) {
                     if (!isDirect) updateSuggestions() else activeSuggestions = emptyList()
                     return
                 }
@@ -2178,13 +2206,17 @@ class KiebordService : InputMethodService() {
                 }
 
                 if (lastGestureCommittedWord.isNotEmpty()) {
-                    ic.deleteSurroundingText(lastGestureCommittedWord.length, 0)
+                    val capture = prepareDeletionCapture(
+                        ic, lastGestureCommittedWord, DeletionUndoStack.Kind.BACKWARD
+                    )
+                    val deleted = ic.deleteSurroundingText(lastGestureCommittedWord.length, 0)
+                    if (deleted) recordDeletionCapture(capture)
                     lastGestureCommittedWord = ""
                     isGestureAlternativeActive = false
                     updateSuggestions()
                     return
                 }
-                if (isTransliterationLayout() && getTransliterationManager().handleDelete()) {
+                if (isTransliterationLayout() && handleTransliterationDeleteWithCapture(ic)) {
                     updateSuggestions()
                     return
                 }
@@ -2197,7 +2229,17 @@ class KiebordService : InputMethodService() {
                     if (deletion != null) {
                         lastDeleteTapTimeMs = SystemClock.uptimeMillis()
                         val (updated, newOffset) = deletion
+                        val deletedChunk = composingBuffer.substring(
+                            newOffset,
+                            composingCursorOffset.coerceIn(newOffset, composingBuffer.length)
+                        )
                         syncComposingTextToEditor(ic, updated, newOffset)
+                        // Zero-width markers are not editor-visible; skip those.
+                        if (deletedChunk.contains('\u200B')) {
+                            deletionUndoStack.sealTop()
+                        } else {
+                            recordComposingDeletion(ic, deletedChunk)
+                        }
                         if (PredefinedLayouts.isBornoEasy(activeLayout.id)) {
                             updateBornoEasyStateFromText(
                                 if (composingBuffer.isNotEmpty()) {
@@ -2218,7 +2260,18 @@ class KiebordService : InputMethodService() {
 
                 val textBefore = ic.getTextBeforeCursor(16, 0)
                 val deleteLen = if (!textBefore.isNullOrEmpty()) EmojiSearchCatalog.getDeleteLengthBeforeCursor(textBefore) else 1
+                val capture = if (!textBefore.isNullOrEmpty() && deleteLen <= textBefore.length) {
+                    prepareDeletionCapture(
+                        ic, textBefore.takeLast(deleteLen).toString(),
+                        DeletionUndoStack.Kind.BACKWARD
+                    )
+                } else {
+                    null
+                }
                 val deleted = ic.deleteSurroundingText(deleteLen, 0)
+                // Only record when the editor confirmed the deletion; the
+                // KEYCODE_DEL fallback below is unverified and not captured.
+                if (deleted) recordDeletionCapture(capture)
                 symbolModeAutoReturn.onDelete(isSymbolsMode && activeLayout.isSymbolsLayout())
                 if (deleted && lastKnownSelStart >= 0 && lastKnownSelStart == lastKnownSelEnd) {
                     lastKnownSelStart = (lastKnownSelStart - deleteLen).coerceAtLeast(0)
@@ -2582,6 +2635,270 @@ class KiebordService : InputMethodService() {
         updateSuggestions()
     }
 
+    // ---------------------------------------------------------------------
+    // Undo deletion
+    //
+    // Capture model: every deletion path that removes committed text first
+    // calls prepareDeletionCapture() (reads and verifies the text about to be
+    // deleted plus its surrounding context), performs the deletion, and only
+    // then recordDeletionCapture()s it. Composing-word deletions are captured
+    // from the editor-visible text diff (see recordComposingDeletion): undo
+    // finishes composing and inserts the chunk back at the cursor, which
+    // restores the visible text even though the raw composing buffer is not
+    // resurrected. Password / number / TYPE_NULL fields are never captured.
+    //
+    // Triggers: swipe right from backspace (mirror of swipe-left selective
+    // delete), the transient Undo pill for batch-like deletions, and the
+    // toolbar/drawer Undo action (which falls back to the editor's own undo
+    // when Kiebord has nothing recorded).
+    // ---------------------------------------------------------------------
+
+    private fun isUndoDeletionAvailableForCurrentEditor(): Boolean {
+        if (!preferencesState.undoDeletionEnabled) return false
+        val info = currentEditorInfoState ?: currentInputEditorInfo
+        if (InputModeResolver.isPasswordField(info)) return false
+        if (info?.inputType == InputType.TYPE_NULL) return false
+        if (PredefinedLayouts.isNumberLayout(activeLayout.id)) return false
+        return true
+    }
+
+    private fun clearDeletionUndoHistory() {
+        deletionUndoStack.clear()
+        deletionUndoAvailabilityState = null
+    }
+
+    /**
+     * Publishes the transient Undo/Redo pill state. The pill only appears for
+     * batch-like deletions (selection, word/swipe/fast delete, a coalesced
+     * run of at least [undoPillMinChars] chars) so it does not flash on
+     * every single backspace tap; smaller deletions are still undoable via
+     * swipe-right and the toolbar. Redo always shows, since it follows an
+     * explicit undo.
+     */
+    private fun publishDeletionUndoAvailability(canRedo: Boolean) {
+        val entry = if (canRedo) deletionUndoStack.peekRedo() else deletionUndoStack.peekUndo()
+        val showPill = entry != null &&
+            (canRedo || entry.kind == DeletionUndoStack.Kind.SELECTION || entry.text.length >= undoPillMinChars)
+        deletionUndoAvailabilityState = if (showPill && entry != null) {
+            DeletionUndoAvailability(
+                text = entry.text,
+                canRedo = canRedo,
+                revision = ++deletionUndoRevision
+            )
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Reads and verifies the text about to be deleted. Returns null when the
+     * deletion must not be captured (feature off, sensitive field, or the
+     * editor does not report the expected text, in which case recording it
+     * could restore text that was never deleted).
+     */
+    private fun prepareDeletionCapture(
+        ic: InputConnection,
+        deletedText: String,
+        kind: DeletionUndoStack.Kind,
+        restoreSelection: Boolean = false
+    ): DeletionUndoStack.Entry? {
+        if (!isUndoDeletionAvailableForCurrentEditor()) return null
+        if (deletedText.isEmpty() || deletedText.length > DeletionUndoStack.DEFAULT_MAX_ENTRY_CHARS) return null
+        val contextChars = DeletionUndoStack.CONTEXT_CHARS
+        val beforeContext: String
+        val afterContext: String
+        val cursorAfterDeletion: Int
+        when (kind) {
+            DeletionUndoStack.Kind.BACKWARD -> {
+                val beforeFull = ic.getTextBeforeCursor(contextChars + deletedText.length, 0)?.toString()
+                    ?: return null
+                if (!beforeFull.endsWith(deletedText)) return null
+                beforeContext = beforeFull.dropLast(deletedText.length).takeLast(contextChars)
+                afterContext = ic.getTextAfterCursor(contextChars, 0)?.toString() ?: ""
+                cursorAfterDeletion = if (lastKnownSelStart >= 0 && lastKnownSelStart == lastKnownSelEnd) {
+                    (lastKnownSelStart - deletedText.length).coerceAtLeast(0)
+                } else {
+                    -1
+                }
+            }
+            DeletionUndoStack.Kind.FORWARD -> {
+                val afterFull = ic.getTextAfterCursor(contextChars + deletedText.length, 0)?.toString()
+                    ?: return null
+                if (!afterFull.startsWith(deletedText)) return null
+                beforeContext = ic.getTextBeforeCursor(contextChars, 0)?.toString() ?: ""
+                afterContext = afterFull.drop(deletedText.length).take(contextChars)
+                cursorAfterDeletion = if (lastKnownSelStart >= 0 && lastKnownSelStart == lastKnownSelEnd) {
+                    lastKnownSelStart
+                } else {
+                    -1
+                }
+            }
+            DeletionUndoStack.Kind.SELECTION -> {
+                if (ic.getSelectedText(0)?.toString() != deletedText) return null
+                beforeContext = ic.getTextBeforeCursor(contextChars, 0)?.toString() ?: ""
+                afterContext = ic.getTextAfterCursor(contextChars, 0)?.toString() ?: ""
+                cursorAfterDeletion = if (lastKnownSelStart >= 0) lastKnownSelStart else -1
+            }
+        }
+        val nowMs = SystemClock.uptimeMillis()
+        return DeletionUndoStack.Entry(
+            text = deletedText,
+            kind = kind,
+            beforeContext = beforeContext,
+            afterContext = afterContext,
+            cursorAfterDeletion = cursorAfterDeletion,
+            restoreSelection = restoreSelection,
+            createdAtMs = nowMs,
+            updatedAtMs = nowMs,
+            isSealed = kind == DeletionUndoStack.Kind.SELECTION
+        )
+    }
+
+    private fun recordDeletionCapture(
+        entry: DeletionUndoStack.Entry?,
+        forceCoalesce: Boolean = false
+    ) {
+        if (entry == null) return
+        if (deletionUndoStack.record(entry, forceCoalesce)) {
+            publishDeletionUndoAvailability(canRedo = false)
+        }
+    }
+
+    /**
+     * Records a deletion inside the composing word, after it happened.
+     * Contexts are read from the editor in its post-deletion state;
+     * [DeletionUndoStack.Entry.cursorAfterDeletion] stays -1 so coalescing
+     * uses context chaining (selection callbacks may lag rapid taps).
+     */
+    private fun recordComposingDeletion(ic: InputConnection, deletedText: String) {
+        if (!isUndoDeletionAvailableForCurrentEditor() || deletedText.isEmpty() ||
+            deletedText.length > DeletionUndoStack.DEFAULT_MAX_ENTRY_CHARS
+        ) {
+            deletionUndoStack.sealTop()
+            return
+        }
+        val nowMs = SystemClock.uptimeMillis()
+        recordDeletionCapture(
+            DeletionUndoStack.Entry(
+                text = deletedText,
+                kind = DeletionUndoStack.Kind.BACKWARD,
+                beforeContext = ic.getTextBeforeCursor(DeletionUndoStack.CONTEXT_CHARS, 0)?.toString() ?: "",
+                afterContext = ic.getTextAfterCursor(DeletionUndoStack.CONTEXT_CHARS, 0)?.toString() ?: "",
+                createdAtMs = nowMs,
+                updatedAtMs = nowMs
+            )
+        )
+    }
+
+    /**
+     * Transliteration backspace with capture. Only captured when the visible
+     * composing text shrank by a pure suffix deletion (the common case);
+     * reshaping/autocorrect rewrites are sealed instead of guessed at.
+     * Returns true when the transliteration manager handled the delete.
+     */
+    private fun handleTransliterationDeleteWithCapture(ic: InputConnection): Boolean {
+        val translitMgr = getTransliterationManager()
+        if (!translitMgr.isComposing) return false
+        val oldText = translitMgr.currentTransliteration
+        if (!translitMgr.handleDelete()) return false
+        val newText = translitMgr.currentTransliteration
+        if (oldText.length > newText.length && oldText.startsWith(newText)) {
+            recordComposingDeletion(ic, oldText.drop(newText.length))
+        } else {
+            deletionUndoStack.sealTop()
+        }
+        return true
+    }
+
+    /**
+     * Restores the most recently deleted chunk at the cursor, but only when
+     * the surrounding context still matches what was recorded. On mismatch
+     * the history is stale (typing, cursor move, app-side edit) and is
+     * discarded instead of inserting text at a guessed position.
+     */
+    private fun handleUndoDeletion(): Boolean {
+        if (!isUndoDeletionAvailableForCurrentEditor()) {
+            clearDeletionUndoHistory()
+            return false
+        }
+        val entry = deletionUndoStack.peekUndo() ?: return false
+        val ic = currentInputConnection ?: return false
+        // Commit any composing/recomposed word first so the context check and
+        // the insert operate on committed text only.
+        finishComposing()
+        lastGestureCommittedWord = ""
+        isGestureAlternativeActive = false
+        if (!ic.getSelectedText(0).isNullOrEmpty()) {
+            clearDeletionUndoHistory()
+            return false
+        }
+        val textBefore = ic.getTextBeforeCursor(64, 0)?.toString() ?: ""
+        val textAfter = ic.getTextAfterCursor(64, 0)?.toString() ?: ""
+        if (!DeletionUndoStack.matchesContext(entry, textBefore, textAfter)) {
+            clearDeletionUndoHistory()
+            return false
+        }
+        suppressRecomposeUntilMs = SystemClock.uptimeMillis() + 250L
+        ic.beginBatchEdit()
+        try {
+            ic.finishComposingText()
+            ic.commitText(entry.text, 1)
+            if (entry.restoreSelection) {
+                val start = when {
+                    entry.cursorAfterDeletion >= 0 -> entry.cursorAfterDeletion
+                    lastKnownSelStart >= 0 && lastKnownSelStart == lastKnownSelEnd -> lastKnownSelStart
+                    else -> -1
+                }
+                if (start >= 0) {
+                    ic.setSelection(start, start + entry.text.length)
+                }
+            }
+        } finally {
+            ic.endBatchEdit()
+        }
+        deletionUndoStack.popUndo()
+        publishDeletionUndoAvailability(canRedo = true)
+        updateSuggestions()
+        return true
+    }
+
+    /** Re-deletes the chunk restored by [handleUndoDeletion], when still present. */
+    private fun handleRedoDeletion(): Boolean {
+        if (!isUndoDeletionAvailableForCurrentEditor()) {
+            clearDeletionUndoHistory()
+            return false
+        }
+        val entry = deletionUndoStack.peekRedo() ?: return false
+        val ic = currentInputConnection ?: return false
+        finishComposing()
+        lastGestureCommittedWord = ""
+        isGestureAlternativeActive = false
+        val selectedText = ic.getSelectedText(0)?.toString()
+        val textBefore = ic.getTextBeforeCursor(entry.text.length + DeletionUndoStack.CONTEXT_CHARS, 0)?.toString() ?: ""
+        val textAfter = ic.getTextAfterCursor(DeletionUndoStack.CONTEXT_CHARS, 0)?.toString() ?: ""
+        suppressRecomposeUntilMs = SystemClock.uptimeMillis() + 250L
+        val deleted = when {
+            selectedText == entry.text -> {
+                ic.commitText("", 1)
+                true
+            }
+            selectedText.isNullOrEmpty() &&
+                textBefore.endsWith(entry.text) &&
+                textAfter.startsWith(entry.afterContext) -> {
+                ic.deleteSurroundingText(entry.text.length, 0)
+            }
+            else -> false
+        }
+        if (!deleted) {
+            clearDeletionUndoHistory()
+            return false
+        }
+        deletionUndoStack.popRedo()
+        publishDeletionUndoAvailability(canRedo = false)
+        updateSuggestions()
+        return true
+    }
+
     private var isSwipeDeleting = false
     private var swipeDeleteInitialCursor = -1
     private var swipeDeleteInitialText = ""
@@ -2648,6 +2965,10 @@ class KiebordService : InputMethodService() {
             }
             val selectedText = ic.getSelectedText(0)?.toString()
             if (!selectedText.isNullOrEmpty()) {
+                val capture = prepareDeletionCapture(
+                    ic, selectedText,
+                    DeletionUndoStack.Kind.SELECTION, restoreSelection = true
+                )
                 symbolModeAutoReturn.onBulkDelete()
                 suppressRecomposeUntilMs = SystemClock.uptimeMillis() + 250L
                 ic.beginBatchEdit()
@@ -2657,7 +2978,7 @@ class KiebordService : InputMethodService() {
                 } finally {
                     ic.endBatchEdit()
                 }
-                lastDeletedBatchState = selectedText
+                recordDeletionCapture(capture)
             }
             activeSuggestions = emptyList()
         }
@@ -2694,10 +3015,19 @@ class KiebordService : InputMethodService() {
         }
 
         if (textToDelete.isNotEmpty()) {
+            // deleteSurroundingText removes text before the cursor/selection
+            // start, so capture that chunk (identical to textToDelete when
+            // nothing is selected).
+            val chunkBeforeCursor = textBefore.takeLast(textToDelete.length)
+            val capture = if (chunkBeforeCursor.length == textToDelete.length) {
+                prepareDeletionCapture(ic, chunkBeforeCursor, DeletionUndoStack.Kind.BACKWARD)
+            } else {
+                null
+            }
             symbolModeAutoReturn.onBulkDelete()
-            ic.deleteSurroundingText(textToDelete.length, 0)
+            val deleted = ic.deleteSurroundingText(textToDelete.length, 0)
             ic.finishComposingText()
-            lastDeletedBatchState = textToDelete
+            if (deleted) recordDeletionCapture(capture)
         }
 
         if (isTransliterationLayout()) {
@@ -2743,13 +3073,22 @@ class KiebordService : InputMethodService() {
             // 1. If text is highlighted / selected, delete the whole selection first
             val selectedText = ic.getSelectedText(0)
             if (!selectedText.isNullOrEmpty()) {
+                val capture = prepareDeletionCapture(
+                    ic, selectedText.toString(),
+                    DeletionUndoStack.Kind.SELECTION, restoreSelection = true
+                )
                 ic.commitText("", 1)
+                recordDeletionCapture(capture)
                 return
             }
 
             // 2. Gesture-committed word
             if (lastGestureCommittedWord.isNotEmpty()) {
-                ic.deleteSurroundingText(lastGestureCommittedWord.length, 0)
+                val capture = prepareDeletionCapture(
+                    ic, lastGestureCommittedWord, DeletionUndoStack.Kind.BACKWARD
+                )
+                val deleted = ic.deleteSurroundingText(lastGestureCommittedWord.length, 0)
+                if (deleted) recordDeletionCapture(capture, forceCoalesce = true)
                 lastGestureCommittedWord = ""
                 isGestureAlternativeActive = false
                 return
@@ -2763,6 +3102,20 @@ class KiebordService : InputMethodService() {
         if (shouldPerformDirectDelete) {
             val isPass = InputModeResolver.isPasswordField(editorInfo)
             val isNumLayout = PredefinedLayouts.isNumberLayout(activeLayout.id)
+            val textBefore = ic.getTextBeforeCursor(16, 0)
+            val expectedDeleteLen = if (!textBefore.isNullOrEmpty()) {
+                EmojiSearchCatalog.getDeleteLengthBeforeCursor(textBefore)
+            } else {
+                0
+            }
+            val capture = if (!textBefore.isNullOrEmpty() && expectedDeleteLen in 1..textBefore.length) {
+                prepareDeletionCapture(
+                    ic, textBefore.takeLast(expectedDeleteLen).toString(),
+                    DeletionUndoStack.Kind.BACKWARD
+                )
+            } else {
+                null
+            }
             val deletedCount = DirectDeleteHelper.deleteBeforeCursor(
                 ic = ic,
                 editorInfo = editorInfo,
@@ -2771,6 +3124,8 @@ class KiebordService : InputMethodService() {
                 isDirectCommit = isPass || isNumLayout || InputModeResolver.isDirectCommit(editorInfo)
             )
             symbolModeAutoReturn.onDelete(isSymbolsMode && activeLayout.isSymbolsLayout())
+            // One hold = one undo unit, however long it lasts.
+            recordDeletionCapture(capture?.truncatedToDeletedCount(deletedCount), forceCoalesce = true)
             if (deletedCount > 0 && lastKnownSelStart >= 0 && lastKnownSelStart == lastKnownSelEnd) {
                 lastKnownSelStart = (lastKnownSelStart - deletedCount).coerceAtLeast(0)
                 lastKnownSelEnd = lastKnownSelStart
@@ -2781,6 +3136,7 @@ class KiebordService : InputMethodService() {
     private fun handleDeleteLongPressEnd() {
         if (!isDeleteLongPressActive) return
         isDeleteLongPressActive = false
+        deletionUndoStack.sealTop()
         suppressRecomposeUntilMs = SystemClock.uptimeMillis() + 250L
         deleteRecomposeJob?.cancel()
         deleteRecomposeJob = serviceScope.launch {
@@ -3474,12 +3830,18 @@ class KiebordService : InputMethodService() {
                 finishComposing()
                 val selected = ic.getSelectedText(0)?.toString()
                 if (!selected.isNullOrEmpty()) {
+                    val capture = prepareDeletionCapture(
+                        ic, selected,
+                        DeletionUndoStack.Kind.SELECTION, restoreSelection = true
+                    )
                     clipboardManager.addClip(selected)
                     try {
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         cm?.setPrimaryClip(ClipData.newPlainText("text", selected))
                     } catch (_: Exception) {}
-                    ic.performContextMenuAction(android.R.id.cut)
+                    if (ic.performContextMenuAction(android.R.id.cut)) {
+                        recordDeletionCapture(capture)
+                    }
                 } else {
                     // If not selected explicitly, select all text then cut
                     val before = ic.getTextBeforeCursor(100000, 0)?.toString() ?: ""
@@ -3492,7 +3854,25 @@ class KiebordService : InputMethodService() {
                             cm?.setPrimaryClip(ClipData.newPlainText("text", fullText))
                         } catch (_: Exception) {}
                         ic.performContextMenuAction(android.R.id.selectAll)
-                        ic.performContextMenuAction(android.R.id.cut)
+                        if (ic.performContextMenuAction(android.R.id.cut) &&
+                            isUndoDeletionAvailableForCurrentEditor() &&
+                            fullText.length <= DeletionUndoStack.DEFAULT_MAX_ENTRY_CHARS
+                        ) {
+                            val nowMs = SystemClock.uptimeMillis()
+                            recordDeletionCapture(
+                                DeletionUndoStack.Entry(
+                                    text = fullText,
+                                    kind = DeletionUndoStack.Kind.SELECTION,
+                                    beforeContext = "",
+                                    afterContext = "",
+                                    cursorAfterDeletion = 0,
+                                    restoreSelection = true,
+                                    createdAtMs = nowMs,
+                                    updatedAtMs = nowMs,
+                                    isSealed = true
+                                )
+                            )
+                        }
                     }
                 }
                 serviceScope.launch {
@@ -3562,13 +3942,17 @@ class KiebordService : InputMethodService() {
             TextAction.UNDO -> {
                 selectionAnchor = null
                 selectionCursor = null
-                ic.performContextMenuAction(android.R.id.undo)
+                if (!handleUndoDeletion()) {
+                    ic.performContextMenuAction(android.R.id.undo)
+                }
                 true
             }
             TextAction.REDO -> {
                 selectionAnchor = null
                 selectionCursor = null
-                ic.performContextMenuAction(android.R.id.redo)
+                if (!handleRedoDeletion()) {
+                    ic.performContextMenuAction(android.R.id.redo)
+                }
                 true
             }
             TextAction.DELETE_BACKWARD -> {
@@ -3576,11 +3960,26 @@ class KiebordService : InputMethodService() {
                 selectionCursor = null
                 val selected = ic.getSelectedText(0)
                 if (!selected.isNullOrEmpty()) {
+                    val capture = prepareDeletionCapture(
+                        ic, selected.toString(),
+                        DeletionUndoStack.Kind.SELECTION, restoreSelection = true
+                    )
                     ic.commitText("", 1)
+                    recordDeletionCapture(capture)
                 } else {
                     val textBefore = ic.getTextBeforeCursor(16, 0)
                     val deleteLen = if (!textBefore.isNullOrEmpty()) EmojiSearchCatalog.getDeleteLengthBeforeCursor(textBefore) else 1
-                    ic.deleteSurroundingText(deleteLen, 0)
+                    val capture = if (!textBefore.isNullOrEmpty() && deleteLen <= textBefore.length) {
+                        prepareDeletionCapture(
+                            ic, textBefore.takeLast(deleteLen).toString(),
+                            DeletionUndoStack.Kind.BACKWARD
+                        )
+                    } else {
+                        null
+                    }
+                    if (ic.deleteSurroundingText(deleteLen, 0)) {
+                        recordDeletionCapture(capture)
+                    }
                 }
                 true
             }
@@ -3589,9 +3988,25 @@ class KiebordService : InputMethodService() {
                 selectionCursor = null
                 val selected = ic.getSelectedText(0)
                 if (!selected.isNullOrEmpty()) {
+                    val capture = prepareDeletionCapture(
+                        ic, selected.toString(),
+                        DeletionUndoStack.Kind.SELECTION, restoreSelection = true
+                    )
                     ic.commitText("", 1)
+                    recordDeletionCapture(capture)
                 } else {
-                    ic.deleteSurroundingText(0, 1)
+                    val textAfter = ic.getTextAfterCursor(16, 0)
+                    val capture = if (!textAfter.isNullOrEmpty()) {
+                        prepareDeletionCapture(
+                            ic, textAfter.take(1).toString(),
+                            DeletionUndoStack.Kind.FORWARD
+                        )
+                    } else {
+                        null
+                    }
+                    if (ic.deleteSurroundingText(0, 1)) {
+                        recordDeletionCapture(capture)
+                    }
                 }
                 true
             }
@@ -3724,7 +4139,8 @@ class KiebordService : InputMethodService() {
 
     private fun handleCandidateSelect(candidate: SuggestionCandidate) {
         performKeyFeedback()
-        lastDeletedBatchState = null
+        deletionUndoStack.sealTop()
+        deletionUndoAvailabilityState = null
         if (PredefinedLayouts.isBornoEasy(activeLayout.id)) {
             isBornoEasyKarMode = false
             bornoEasyTypedCluster = ""
