@@ -129,6 +129,7 @@ class PredefinedLayoutsTest {
     }
 
     @Test
+    // Sir requested: danda main key removed, single comma right of space.
     fun testBornoPhoneticBottomRowSingleCommaKey() {
         val layout = PredefinedLayouts.fromId("bn_borno")
         assertEquals("bn_borno", layout.id)
