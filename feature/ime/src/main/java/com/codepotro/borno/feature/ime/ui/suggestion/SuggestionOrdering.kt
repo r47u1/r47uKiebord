@@ -8,6 +8,15 @@ package com.codepotro.borno.feature.ime.ui.suggestion
 object SuggestionOrdering {
 
     /**
+     * Next-word predictions only appear once something has been typed.
+     * Opening the keyboard on an empty field (or at the very start of
+     * existing text) shows an empty strip instead of idle fallback
+     * predictions; after a typed word, bigram predictions still show.
+     */
+    fun shouldShowNextWordPredictions(textBeforeCursor: String): Boolean =
+        textBeforeCursor.isNotBlank()
+
+    /**
      * @param candidates assembled candidates in append order
      * @param primaryText the exact transliteration being composed
      * @param dictTexts dictionary completions in ranked order

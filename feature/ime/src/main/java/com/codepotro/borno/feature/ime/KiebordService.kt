@@ -4860,10 +4860,15 @@ class KiebordService : InputMethodService() {
                 val ic = currentInputConnection
                 val textBefore = ic?.getTextBeforeCursor(2, 0)?.toString() ?: ""
                 val textAfter = ic?.getTextAfterCursor(2, 0)?.toString() ?: ""
-                // Empty field = sentence start: show fallback predictions.
+                // No predictions in an empty field: the strip stays empty
+                // until something has been typed.
+                val hasTextBefore = SuggestionOrdering.shouldShowNextWordPredictions(
+                    ic?.getTextBeforeCursor(100, 0)?.toString() ?: ""
+                )
                 val notInWord = knownNotInWord || textBefore.isEmpty() ||
                     ComposingWordUtils.shouldPredictNextWord(textBefore, textAfter, ::isRecomposableWordChar)
                 if (!preferencesState.nextWordPrediction ||
+                    !hasTextBefore ||
                     hasDoubleOrGreaterSpacing() ||
                     !notInWord
                 ) {
@@ -4957,10 +4962,15 @@ class KiebordService : InputMethodService() {
             val ic = currentInputConnection
             val textBefore = ic?.getTextBeforeCursor(2, 0)?.toString() ?: ""
             val textAfter = ic?.getTextAfterCursor(2, 0)?.toString() ?: ""
-            // Empty field = sentence start: show fallback predictions.
+            // No predictions in an empty field: the strip stays empty
+            // until something has been typed.
+            val hasTextBefore = SuggestionOrdering.shouldShowNextWordPredictions(
+                ic?.getTextBeforeCursor(100, 0)?.toString() ?: ""
+            )
             val notInWord = knownNotInWord || textBefore.isEmpty() ||
                 ComposingWordUtils.shouldPredictNextWord(textBefore, textAfter, ::isRecomposableWordChar)
             if (!preferencesState.nextWordPrediction ||
+                !hasTextBefore ||
                 hasDoubleOrGreaterSpacing() ||
                 !notInWord
             ) {

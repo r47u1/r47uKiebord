@@ -100,6 +100,16 @@ class SuggestionOrderingTest {
     }
 
     @Test
+    fun noNextWordPredictionsInEmptyField() {
+        // Opening the keyboard on an empty field: strip stays empty.
+        assertTrue(!SuggestionOrdering.shouldShowNextWordPredictions(""))
+        assertTrue(!SuggestionOrdering.shouldShowNextWordPredictions("   "))
+        // After typed text, next-word predictions still show.
+        assertTrue(SuggestionOrdering.shouldShowNextWordPredictions("আমি "))
+        assertTrue(SuggestionOrdering.shouldShowNextWordPredictions("hello "))
+    }
+
+    @Test
     fun noDictMatchesLeavesOrderUntouched() {
         val candidates = listOf(cand("আম", primary = true), cand("learned1"))
         val ordered = SuggestionOrdering.orderComposingCandidates(

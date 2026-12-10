@@ -837,7 +837,7 @@ fun KeyboardRootView(
     val isMoreSymbolsLayout = displayLayout.isMoreSymbolsLayout()
     val baseAlphaLayout = if (isSymbolLayout) (if (isSlidingSymbolMode) layout else primaryAlphaLayout) else displayLayout
 
-    val keyboardRows: List<KeyRow> = remember(displayLayout, baseAlphaLayout, showNumberRow, extraRowOverrides, isShiftActive, isBornoEasyKarMode, bornoEasyTypedCluster, showGlobeKey, showScriptToggleKey) {
+    val keyboardRows: List<KeyRow> = remember(displayLayout, baseAlphaLayout, showNumberRow, extraRowOverrides, isShiftActive, isBornoEasyKarMode, bornoEasyTypedCluster, showGlobeKey, showScriptToggleKey, phoneticEnglishMode) {
         val numberRow: List<KeyRow> = if (showNumberRow && !isNumberLayout && !isMoreSymbolsLayout) {
             val baseRow = displayLayout.numberRow
                 ?: (if (isSymbolLayout) baseAlphaLayout.numberRow else null)
@@ -866,7 +866,7 @@ fun KeyboardRootView(
             displayLayout.rows
         }
         val allRows = numberRow + extraRowsToRender + coreRowsToRender
-        if (!showGlobeKey || !showScriptToggleKey) {
+        val visibleRows = if (!showGlobeKey || !showScriptToggleKey) {
             // Hidden bottom-row keys (globe / অ script toggle) give their
             // width to the spacebar so the row total stays consistent.
             val isHiddenKey = { key: KeyDef ->
@@ -892,6 +892,17 @@ fun KeyboardRootView(
             }
         } else {
             allRows
+        }
+        // Digits follow the অ toggle: in English mode the ?১২৩ key, the
+        // number row and the symbols-page digits show and commit 1,2,3
+        // instead of ১,২,৩ (long-press digit alternatives included).
+        if (phoneticEnglishMode &&
+            (displayLayout.id == KiebordPreferences.LAYOUT_BN_BORNO ||
+                baseAlphaLayout.id == KiebordPreferences.LAYOUT_BN_BORNO)
+        ) {
+            visibleRows.map { row -> row.copy(keys = row.keys.map { it.withEnglishDigits() }) }
+        } else {
+            visibleRows
         }
     }
 
