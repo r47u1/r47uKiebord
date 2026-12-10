@@ -65,7 +65,7 @@ object GifCommitHelper {
     fun uriFor(context: Context, file: File): Uri =
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 
-    /** True when the current editor advertises image/gif (or image/*) content support. */
+    /** True when the current editor advertises image/gif (or an image wildcard) content support. */
     fun editorAcceptsGif(editorInfo: EditorInfo?): Boolean {
         if (editorInfo == null) return false
         val mimeTypes = EditorInfoCompat.getContentMimeTypes(editorInfo)
