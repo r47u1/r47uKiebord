@@ -16,6 +16,7 @@ sealed class SettingsScreen {
     data object Clipboard : SettingsScreen()
     data object ClipboardManager : SettingsScreen()
     data object VoiceTyping : SettingsScreen()
+    data object GifSearch : SettingsScreen()
     data object BackupRestore : SettingsScreen()
     data object About : SettingsScreen()
     data object Onboarding : SettingsScreen()

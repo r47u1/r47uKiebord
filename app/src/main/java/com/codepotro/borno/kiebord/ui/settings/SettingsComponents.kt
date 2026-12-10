@@ -176,6 +176,7 @@ fun SettingsUnifiedTopBar(
         is SettingsScreen.Clipboard -> "Clipboard"
         is SettingsScreen.ClipboardManager -> "Manage Clips"
         is SettingsScreen.VoiceTyping -> "Voice Typing"
+        is SettingsScreen.GifSearch -> "GIF Search"
         is SettingsScreen.BackupRestore -> "Backup & Restore"
         is SettingsScreen.About -> "About Kiebord"
         is SettingsScreen.Onboarding -> "Setup Wizard"
@@ -194,6 +195,7 @@ fun SettingsUnifiedTopBar(
         is SettingsScreen.Clipboard -> "Clipboard preferences & cleanup"
         is SettingsScreen.ClipboardManager -> "Search, filter & organize clips"
         is SettingsScreen.VoiceTyping -> "Speech recognition & providers"
+        is SettingsScreen.GifSearch -> "GIF provider & API key"
         is SettingsScreen.BackupRestore -> "Import, export & data migration"
         is SettingsScreen.About -> null
         is SettingsScreen.Onboarding -> "Welcome to Kiebord"

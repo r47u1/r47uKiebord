@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.Dialpad
+import androidx.compose.material.icons.outlined.GifBox
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.Palette
@@ -80,6 +81,7 @@ enum class ToolbarAction {
     REDO,
     NUMBER_PAD,
     EMOJI_ROW_TOGGLE,
+    GIF,
     SHARE_BORNO
 }
 
@@ -168,6 +170,7 @@ fun ReorderableToolbar(
             ToolbarAction.REDO to ToolbarItem(ToolbarAction.REDO, iconResId = R.drawable.ic_redo, description = "Redo"),
             ToolbarAction.NUMBER_PAD to ToolbarItem(ToolbarAction.NUMBER_PAD, icon = Icons.Outlined.Dialpad, description = "Number Pad"),
             ToolbarAction.EMOJI_ROW_TOGGLE to ToolbarItem(ToolbarAction.EMOJI_ROW_TOGGLE, icon = Icons.Outlined.Mood, description = "Emoji Row"),
+            ToolbarAction.GIF to ToolbarItem(ToolbarAction.GIF, icon = Icons.Outlined.GifBox, description = "GIF Search"),
             ToolbarAction.SHARE_BORNO to ToolbarItem(ToolbarAction.SHARE_BORNO, icon = Icons.Outlined.Share, description = "Share Borno")
         )
     }

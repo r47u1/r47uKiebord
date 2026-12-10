@@ -71,6 +71,7 @@ import com.codepotro.borno.kiebord.ui.settings.SettingsMainScreen
 import com.codepotro.borno.kiebord.ui.settings.SettingsScreen
 import com.codepotro.borno.kiebord.ui.settings.SettingsUnifiedTopBar
 import com.codepotro.borno.kiebord.ui.settings.SmartGesturesScreen
+import com.codepotro.borno.kiebord.ui.settings.GifSettingsScreen
 import com.codepotro.borno.kiebord.ui.settings.VoiceTypingScreen
 import com.codepotro.borno.feature.ime.clipboard.SandboxedClipboardManager
 import com.codepotro.borno.data.dictionary.BornoSuggestionChoiceRepository
@@ -352,6 +353,7 @@ fun KiebordSettingsApp(
             target == "extensions" || target == "language_extensions" || target == "languages" || pendingLangPackImportUri != null -> SettingsScreen.LanguageExtensions
             target == "backup" || target == "backup_restore" || target == "restore" || pendingClipboardImportUri != null || pendingDictionaryImportUri != null -> SettingsScreen.BackupRestore
             target == "clipboard" -> SettingsScreen.Clipboard
+            target == "gif" || target == "gif_search" -> SettingsScreen.GifSearch
             target == "dictionary" || target == "personal_dictionary" -> SettingsScreen.PersonalDictionary
             target == "preferences" -> SettingsScreen.Preferences
             !isSetupFinished -> SettingsScreen.Onboarding
@@ -396,6 +398,12 @@ fun KiebordSettingsApp(
                     if (currentScreen != SettingsScreen.Clipboard) {
                         backStack = listOf(SettingsScreen.Main)
                         currentScreen = SettingsScreen.Clipboard
+                    }
+                }
+                "gif", "gif_search" -> {
+                    if (currentScreen != SettingsScreen.GifSearch) {
+                        backStack = listOf(SettingsScreen.Main)
+                        currentScreen = SettingsScreen.GifSearch
                     }
                 }
                 "clipboard_manager", "manage_clips" -> {
@@ -817,6 +825,10 @@ fun KiebordSettingsApp(
                                 scope.launch { preferencesRepo.updateVoiceTypingProvider(provider) }
                             }
                         )
+                    }
+
+                    is SettingsScreen.GifSearch -> {
+                        GifSettingsScreen()
                     }
 
                     is SettingsScreen.LanguageExtensions -> {

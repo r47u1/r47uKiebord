@@ -75,6 +75,7 @@ import com.codepotro.borno.feature.ime.action.ComposingWordUtils
 import com.codepotro.borno.feature.ime.action.DirectDeleteHelper
 import com.codepotro.borno.feature.ime.action.InputModeResolver
 import com.codepotro.borno.feature.ime.action.SymbolModeAutoReturnState
+import com.codepotro.borno.feature.ime.gif.GifCommitHelper
 import com.codepotro.borno.feature.ime.ui.KeyboardRootView
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionCandidate
 import com.codepotro.borno.feature.ime.ui.textedit.TextAction
@@ -827,6 +828,17 @@ class KiebordService : InputMethodService() {
                         updateSuggestions()
                     },
                     onOpenClipboardSettings = ::openClipboardSettings,
+                    onCommitGif = { gifFile ->
+                        finishComposing()
+                        lastGestureCommittedWord = ""
+                        isGestureAlternativeActive = false
+                        GifCommitHelper.commit(
+                            context = this@KiebordService,
+                            inputConnection = currentInputConnection,
+                            editorInfo = currentEditorInfoState ?: currentInputEditorInfo,
+                            file = gifFile
+                        )
+                    },
                     lastDeletedBatch = lastDeletedBatchState,
                     onGestureCommit = ::handleGestureCommit,
                     onGestureLivePredict = ::predictLiveGestureCandidate,

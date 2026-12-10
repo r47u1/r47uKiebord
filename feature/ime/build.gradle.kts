@@ -115,6 +115,8 @@ dependencies {
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.androidx.emoji2.emojipicker)
     implementation(libs.androidx.emoji2)
+    // GIF provider JSON parsing (already used by core modules; no new version)
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit)
 }

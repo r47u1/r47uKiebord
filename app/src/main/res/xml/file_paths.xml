@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="shared_themes" path="shared_themes/" />
+    <!-- Downloaded GIFs handed to other apps via commitContent/share -->
+    <cache-path name="gif_shared" path="gif_shared/" />
 </paths>
-

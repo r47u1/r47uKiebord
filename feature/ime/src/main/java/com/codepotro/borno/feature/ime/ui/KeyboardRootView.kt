@@ -121,6 +121,7 @@ import com.codepotro.borno.feature.ime.ui.emoji.EmojiSearchBarRow
 import com.codepotro.borno.feature.ime.ui.emoji.EmojiSearchResultsGrid
 import com.codepotro.borno.feature.ime.ui.emoji.EmojiSearchResultsStrip
 import com.codepotro.borno.feature.ime.ui.emoji.EmojiSearchCatalog
+import com.codepotro.borno.feature.ime.ui.gif.GifPanelView
 import com.codepotro.borno.feature.ime.ui.resizer.LiveResizerOverlay
 import com.codepotro.borno.feature.ime.action.ActionKeyVisual
 import com.codepotro.borno.feature.ime.action.SpacebarLayoutSwipeHelper
@@ -207,6 +208,7 @@ fun KeyboardRootView(
     clipboardManager: SandboxedClipboardManager? = null,
     onPasteClip: (String) -> Unit = {},
     onOpenClipboardSettings: () -> Unit = {},
+    onCommitGif: (java.io.File) -> Boolean = { false },
     lastDeletedBatch: String? = null,
     onGestureCommit: (List<Offset>, List<KeyCentroid>, Float) -> Unit = { _, _, _ -> },
     onGestureLivePredict: ((List<Offset>, List<KeyCentroid>, Float) -> String?)? = null,
@@ -363,7 +365,8 @@ fun KeyboardRootView(
         ToolbarAction.TRADITIONAL_MODE,
         ToolbarAction.UNDO,
         ToolbarAction.REDO,
-        ToolbarAction.EMOJI_ROW_TOGGLE
+        ToolbarAction.EMOJI_ROW_TOGGLE,
+        ToolbarAction.GIF
     )
     var pinnedTools by remember(initialPinnedTools) {
         val pinned = (initialPinnedTools ?: defaultPinned).filter { it != ToolbarAction.SHARE_BORNO }.distinct()
@@ -470,6 +473,9 @@ fun KeyboardRootView(
     var isEmojiOpen by remember { mutableStateOf(false) }
     var isEmojiSearchOpen by remember { mutableStateOf(false) }
     var emojiSearchQuery by remember { mutableStateOf("") }
+    var isGifOpen by remember { mutableStateOf(false) }
+    var gifSearchQuery by remember { mutableStateOf("") }
+    var gifSearchNonce by remember { mutableIntStateOf(0) }
 
     val handleKeyTapUnified: (KeyDef) -> Unit = { key ->
         if (gestureTrail.isNotEmpty() || fadingTrail.isNotEmpty() || liveGestureCandidate != null) {
@@ -491,6 +497,30 @@ fun KeyboardRootView(
             isEmojiOpen = true
             isEmojiSearchOpen = false
             emojiSearchQuery = ""
+            isGifOpen = false
+            gifSearchQuery = ""
+        } else if (isGifOpen) {
+            // Typing goes to the GIF search query, like emoji search.
+            when (key.type) {
+                KeyType.CHARACTER -> {
+                    gifSearchQuery += key.commitText ?: key.label
+                }
+                KeyType.DELETE -> {
+                    if (gifSearchQuery.isNotEmpty()) {
+                        gifSearchQuery = gifSearchQuery.dropLast(1)
+                    } else {
+                        onKeyTap(key)
+                    }
+                }
+                KeyType.SPACE -> {
+                    gifSearchQuery += " "
+                }
+                KeyType.ACTION -> {
+                    // Enter = search now (results are also debounced live).
+                    gifSearchNonce++
+                }
+                else -> onKeyTap(key)
+            }
         } else if (isEmojiSearchOpen) {
             when (key.type) {
                 KeyType.CHARACTER -> {
@@ -947,7 +977,7 @@ fun KeyboardRootView(
 
     val emojiRowHeight = if (isLandscape) (37 * scaleFactor).coerceIn(30f, 44f).dp else (43 * scaleFactor).coerceIn(36f, 50f).dp
     val isEmojiRowVisible = showEmojiRow && !isEmojiSearchOpen && !isToolsDrawerOpen &&
-        !isSuggestionsExpanded && !isTextEditOpen && !isClipboardOpen && !isEmojiOpen
+        !isSuggestionsExpanded && !isTextEditOpen && !isClipboardOpen && !isEmojiOpen && !isGifOpen
     val effectiveEmojiRowHeight = if (isEmojiRowVisible) emojiRowHeight else 0.dp
 
     fun calculateTotalKeyboardHeight(rowHeightDp: Dp): Dp {
@@ -1002,6 +1032,7 @@ fun KeyboardRootView(
     val handleToolbarAction: (ToolbarAction) -> Unit = { action ->
         when (action) {
             ToolbarAction.TEXT_EDIT -> {
+                isGifOpen = false
                 isTextEditOpen = true
                 isToolsDrawerOpen = false
                 isEmojiOpen = false
@@ -1013,6 +1044,7 @@ fun KeyboardRootView(
                     isEmojiSearchOpen = false
                     emojiSearchQuery = ""
                 }
+                isGifOpen = false
                 isEmojiOpen = !isEmojiOpen
                 if (isEmojiOpen) {
                     isToolsDrawerOpen = false
@@ -1064,6 +1096,7 @@ fun KeyboardRootView(
                 onOpenThemeSettings()
             }
             ToolbarAction.CLIPBOARD -> {
+                isGifOpen = false
                 isToolsDrawerOpen = false
                 isEmojiOpen = false
                 isResizerOpen = false
@@ -1135,6 +1168,7 @@ fun KeyboardRootView(
                 onTextAction(TextAction.REDO, false)
             }
             ToolbarAction.NUMBER_PAD -> {
+                isGifOpen = false
                 isToolsDrawerOpen = false
                 isEmojiOpen = false
                 isTextEditOpen = false
@@ -1146,6 +1180,18 @@ fun KeyboardRootView(
             ToolbarAction.EMOJI_ROW_TOGGLE -> {
                 showEmojiRow = !showEmojiRow
                 onEmojiRowToggle?.invoke(showEmojiRow)
+            }
+            ToolbarAction.GIF -> {
+                isToolsDrawerOpen = false
+                isEmojiOpen = false
+                isEmojiSearchOpen = false
+                emojiSearchQuery = ""
+                isClipboardOpen = false
+                isTextEditOpen = false
+                isResizerOpen = false
+                isSuggestionsExpanded = false
+                isGifOpen = !isGifOpen
+                if (!isGifOpen) gifSearchQuery = ""
             }
             ToolbarAction.SHARE_BORNO -> Unit
         }
@@ -1165,6 +1211,7 @@ fun KeyboardRootView(
             ToolbarAction.CLIPBOARD -> isClipboardOpen
             ToolbarAction.TEXT_EDIT -> isTextEditOpen
             ToolbarAction.NUMBER_PAD -> isNumberPadActive
+            ToolbarAction.GIF -> isGifOpen
             else -> false
         }
     }
@@ -1291,7 +1338,23 @@ fun KeyboardRootView(
                 showKeyBorders = showKeyBorders
             )
         } else {
-            if (isEmojiSearchOpen) {
+            if (isGifOpen) {
+                GifPanelView(
+                    query = gifSearchQuery,
+                    onQueryChange = { gifSearchQuery = it },
+                    searchNonce = gifSearchNonce,
+                    onClose = {
+                        performHaptic(HapticFeedbackType.TextHandleMove)
+                        isGifOpen = false
+                        gifSearchQuery = ""
+                    },
+                    onCommitGif = onCommitGif,
+                    colorScheme = colorScheme,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = topBarStartInset, end = topBarEndInset)
+                )
+            } else if (isEmojiSearchOpen) {
                 EmojiSearchCardView(
                     query = emojiSearchQuery,
                     onQueryChange = { emojiSearchQuery = it },
