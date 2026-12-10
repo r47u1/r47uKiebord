@@ -1766,6 +1766,8 @@ class KiebordService : InputMethodService() {
         return when {
             activeLayout.id == "bn_probhat" || activeLayout.processor == "bn_fixed" -> isBengaliChar(c.toString())
             activeLayout.id == "bn_easy" -> isBengaliChar(c.toString()) || c == '\u200C' || c == '\u200D'
+            isPhoneticEnglishMode() ->
+                isLatinChar(c) || isBengaliChar(c.toString()) || c == '\u200C' || c == '\u200D'
             isTransliterationLayout() && isBanglaLayout(activeLayout) ->
                 isBengaliChar(c.toString()) || c == '\u200C' || c == '\u200D'
             else -> isComposingLetter(c.toString(), activeLayout)
@@ -2694,7 +2696,7 @@ class KiebordService : InputMethodService() {
     }
 
     private fun handleKeyLongPress(key: KeyDef) {
-        if (key.type == KeyType.SWITCH_LANGUAGE || key.type == KeyType.EMOJI) {
+        if (key.type == KeyType.SWITCH_LANGUAGE || key.type == KeyType.EMOJI || key.icon == "script_toggle") {
             return
         }
         if (key.type == KeyType.SPACE) {
@@ -2737,7 +2739,7 @@ class KiebordService : InputMethodService() {
             return
         }
 
-        if (isTransliterationLayout() && (isTransliterableChar(charToInsert) || isBengaliOrModifier(charToInsert) || isExtraCompositionChar(charToInsert))) {
+        if (isTransliterationLayout() && !isPhoneticEnglishMode() && (isTransliterableChar(charToInsert) || isBengaliOrModifier(charToInsert) || isExtraCompositionChar(charToInsert))) {
             val translitMgr = getTransliterationManager()
             ic.beginBatchEdit()
             try {
