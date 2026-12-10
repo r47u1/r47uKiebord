@@ -191,6 +191,59 @@ class PredefinedLayoutsTest {
     }
 
     @Test
+    // Sir requested: English bottom row mirrors Borno Phonetic — single
+    // comma key right of the spacebar, no comma key on the left.
+    fun testEnglishQwertyBottomRowSingleCommaKey() {
+        val layout = PredefinedLayouts.fromId("en_qwerty")
+        assertEquals("en_qwerty", layout.id)
+        assertEquals(4, layout.rows.size)
+
+        // Bottom row: ?123 | globe | space | , | enter
+        // One punctuation key only: comma right of the spacebar, no period
+        // main key and no comma key left of the spacebar.
+        val bottom = layout.rows[3].keys
+        assertEquals(5, bottom.size)
+        assertTrue(bottom.none { it.label == "." })
+        assertEquals(1, bottom.count { it.label == "," })
+        // The removed key's width goes to the spacebar, keeping the row
+        // total at 10.0f like every other alpha bottom row.
+        assertEquals(10.0f, bottom.map { it.widthWeight }.sum(), 0.01f)
+
+        assertEquals("?123", bottom[0].label)
+        assertEquals(KeyType.SYMBOLS, bottom[0].type)
+        assertEquals(1.5f, bottom[0].widthWeight, 0.01f)
+        assertTrue(bottom[0].slidingInput)
+
+        assertEquals(KeyType.SWITCH_LANGUAGE, bottom[1].type)
+        assertEquals("globe", bottom[1].icon)
+        assertEquals(1.0f, bottom[1].widthWeight, 0.01f)
+        assertTrue(bottom[1].moreKeys.isEmpty())
+
+        assertEquals(" ", bottom[2].label)
+        assertEquals(KeyType.SPACE, bottom[2].type)
+        assertEquals("space", bottom[2].icon)
+        assertEquals(5.0f, bottom[2].widthWeight, 0.01f)
+
+        assertEquals(",", bottom[3].label)
+        assertEquals(KeyType.CHARACTER, bottom[3].type)
+        assertEquals(1.0f, bottom[3].widthWeight, 0.01f)
+        // Period stays reachable from the comma long-press palette, first
+        // item, mirroring danda in the Borno Phonetic comma palette.
+        // Settings/one-handed follow the comma key, appended after the
+        // punctuation so the palette order is otherwise unchanged.
+        assertEquals(9, bottom[3].moreKeysColumns)
+        assertEquals(
+            listOf(".", ",", "?", "!", "#", ")", "(", "/", ";", "'", "@", ":", "-", "\"", "+", "%", "&", "ACTION_SETTINGS", "ACTION_ONE_HANDED"),
+            bottom[3].moreKeys
+        )
+
+        assertEquals(KeyType.ACTION, bottom[4].type)
+        assertEquals("enter", bottom[4].icon)
+        assertEquals(1.5f, bottom[4].widthWeight, 0.01f)
+        assertEquals(listOf("ACTION_EMOJI"), bottom[4].moreKeys)
+    }
+
+    @Test
     fun testAvroLayoutResolution() {
         val layout = PredefinedLayouts.fromId("bn_avro")
         assertEquals("bn_avro", layout.id)
