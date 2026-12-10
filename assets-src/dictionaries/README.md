@@ -4,9 +4,10 @@
 (`feature/ime/src/main/assets/dictionaries/bn.dict`).
 
 - Rebuilt from OPUS OpenSubtitles bn (conversational register) and
-  OPUS WikiMatrix bn / Wikipedia, merged with real unigram frequencies
-  and bigram followers. License: CC BY-SA 4.0 (see metadata header in
-  the file).
+  OPUS WikiMatrix bn / Wikipedia, merged with real unigram frequencies,
+  bigram followers, and trigram followers (28,174 two-word-context pairs)
+  for longer-context prediction. License: CC BY-SA 4.0 (see metadata
+  header in the file).
 - Build/audit tool: `tools/build_bn_dict.py` (corpus pipeline) and
   `tools/compile_bn_dict.py` (`.combined` → `.dict` compiler, byte-identical
   to the Rust `compile_dict`).

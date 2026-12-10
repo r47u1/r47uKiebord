@@ -193,23 +193,51 @@ pub fn get_suggestions_with_context(
     max_results: usize,
     prev_word: &str,
 ) -> String {
+    get_suggestions_with_context2(input, lang_or_layout, max_results, "", prev_word)
+}
+
+/// Two-word context: candidates that commonly follow (`prev2_word`,
+/// `prev_word`) as a trigram get the strongest boost, bigram followers of
+/// `prev_word` a weaker one. After আমি ভালো, typing আ ranks আছি first;
+/// with only ভালো as context, করে/হবে would lead instead.
+pub fn get_suggestions_with_context2(
+    input: &str,
+    lang_or_layout: &str,
+    max_results: usize,
+    prev2_word: &str,
+    prev_word: &str,
+) -> String {
     let prev = normalize_bengali(prev_word.trim());
+    let prev2 = normalize_bengali(prev2_word.trim());
     if prev.is_empty() {
         return collect_suggestions(input, lang_or_layout, max_results).join("|");
     }
     let dict_opt = get_binary_dict(lang_or_layout);
-    let followers: HashMap<String, u8> = match dict_opt {
-        Some(dict) => dict.bigram_followers(&prev).into_iter().collect(),
-        None => HashMap::new(),
-    };
-    if followers.is_empty() {
+    // word -> context bonus; trigram evidence outweighs bigram evidence.
+    let mut bonuses: HashMap<String, f32> = HashMap::new();
+    if let Some(dict) = dict_opt {
+        for (w, bf) in dict.bigram_followers(&prev) {
+            bonuses.insert(w, 10.0 + (bf as f32) / 8.0);
+        }
+        if !prev2.is_empty() {
+            for (w, tf) in dict.trigram_followers(&prev2, &prev) {
+                let bonus = 18.0 + (tf as f32) / 6.0;
+                let entry = bonuses.entry(w).or_insert(0.0);
+                if bonus > *entry {
+                    *entry = bonus;
+                }
+            }
+        }
+    }
+    if bonuses.is_empty() {
         return collect_suggestions(input, lang_or_layout, max_results).join("|");
     }
+    let followers = &bonuses;
     // Wider pool so context-relevant completions ranked below the cut can surface.
     let pool = (max_results * 2).clamp(max_results, 24);
     let mut words = collect_suggestions(input, lang_or_layout, pool);
     let normalized_input = normalize_bengali(input.trim());
-    // Add bigram followers that complete the typed prefix but missed the pool.
+    // Add context followers that complete the typed prefix but missed the pool.
     for follower in followers.keys() {
         if follower != &normalized_input
             && follower.starts_with(&normalized_input)
@@ -229,8 +257,8 @@ pub fn get_suggestions_with_context(
         .map(|(idx, w)| {
             let mut score = (total - idx) as f32 * 2.0;
             if idx >= start {
-                if let Some(&bf) = followers.get(&w) {
-                    score += 10.0 + (bf as f32) / 8.0;
+                if let Some(&bonus) = followers.get(&w) {
+                    score += bonus;
                 }
             }
             (idx, score, w)
@@ -663,16 +691,47 @@ pub fn is_word(word: &str, lang_or_layout: &str) -> bool {
 /// Main entry point for next-word prediction based on previous committed word.
 /// Returns a pipe-delimited string of predicted words, e.g. "are|is|do"
 pub fn predict_next_words(prev_word: &str, lang_or_layout: &str, max_results: usize) -> String {
+    predict_next_words2("", prev_word, lang_or_layout, max_results)
+}
+
+/// Two-word next-word prediction: trigram followers of
+/// (`prev2_word`, `prev_word`) first, then bigram followers of `prev_word`
+/// (backoff), then top unigrams so the strip is never empty. After
+/// আমি ভালো this predicts আছি first, where one-word context (ভালো)
+/// predicts করে/হবে.
+pub fn predict_next_words2(
+    prev2_word: &str,
+    prev_word: &str,
+    lang_or_layout: &str,
+    max_results: usize,
+) -> String {
     let is_bn = lang_or_layout.starts_with("bn");
     let dict_opt = get_binary_dict(lang_or_layout);
 
     if let Some(dict) = dict_opt {
         let prev = normalize_bengali(prev_word.trim());
-        let mut words = if prev.is_empty() {
-            Vec::new()
-        } else {
-            dict.predict_next(&prev, max_results)
-        };
+        let prev2 = normalize_bengali(prev2_word.trim());
+        let mut words: Vec<String> = Vec::new();
+        if !prev.is_empty() && !prev2.is_empty() {
+            for (w, _) in dict.trigram_followers(&prev2, &prev) {
+                if words.len() >= max_results {
+                    break;
+                }
+                if !words.contains(&w) {
+                    words.push(w);
+                }
+            }
+        }
+        if !prev.is_empty() && words.len() < max_results {
+            for w in dict.predict_next(&prev, max_results) {
+                if words.len() >= max_results {
+                    break;
+                }
+                if !words.contains(&w) {
+                    words.push(w);
+                }
+            }
+        }
         // Fallback: unknown previous word / sentence start / few bigrams ->
         // fill with the most frequent words so the strip is never empty.
         if words.len() < max_results {
@@ -1134,6 +1193,81 @@ fn test_iphone_casing() {
         assert_eq!(
             get_suggestions_with_context("আম", "bn_borno", 5, ""),
             get_suggestions("আম", "bn_borno", 5)
+        );
+    }
+
+    #[test]
+    fn test_trigram_prediction_and_backoff() {
+        // Synthetic dictionary so the test does not depend on bn.dict data.
+        let sample = "word=আমি,f=240
+word=ভালো,f=220
+word=আছি,f=230
+word=করে,f=210
+word=হবে,f=205
+word=কেমন,f=200
+word=আছো,f=195
+  bigram=করে,f=200
+  prev_word[0]=ভালো
+  bigram=হবে,f=180
+  prev_word[0]=ভালো
+  bigram=আছো,f=190
+  prev_word[0]=কেমন
+  trigram=আছি,f=220
+  prev_word[1]=আমি
+  prev_word[0]=ভালো
+  trigram=করে,f=60
+  prev_word[1]=আমি
+  prev_word[0]=ভালো";
+        let parsed = CombinedParser::parse_str(sample);
+        let bytes = BinaryDict::compile_combined(&parsed);
+        // Trigram data present -> v6 header.
+        assert_eq!(u16::from_be_bytes(bytes[4..6].try_into().unwrap()), 6);
+        let dict = BinaryDict::from_bytes(&bytes).expect("v6 dict parses");
+        assert_eq!(dict.trigram_pair_count(), 1);
+        assert_eq!(dict.trigram_count(), 2);
+        let followers = dict.trigram_followers("আমি", "ভালো");
+        assert_eq!(followers[0].0, "আছি");
+        assert_eq!(followers[1].0, "করে");
+        // Unknown pair / unknown word -> empty (caller backs off).
+        assert!(dict.trigram_followers("কেমন", "ভালো").is_empty());
+        assert!(dict.trigram_followers("অজানা", "ভালো").is_empty());
+
+        // Without trigrams the compiler still emits v5, and the reader
+        // accepts it with an empty trigram section.
+        let no_tri = CombinedParser::parse_str("word=আমি,f=240\nword=ভালো,f=220\n");
+        let bytes5 = BinaryDict::compile_combined(&no_tri);
+        assert_eq!(u16::from_be_bytes(bytes5[4..6].try_into().unwrap()), 5);
+        let dict5 = BinaryDict::from_bytes(&bytes5).expect("v5 dict parses");
+        assert_eq!(dict5.trigram_pair_count(), 0);
+        assert!(dict5.trigram_followers("আমি", "ভালো").is_empty());
+    }
+
+    #[test]
+    fn test_trigram_two_word_context_real_dict() {
+        // আমি ভালো -> আছি with two-word context, where one-word context
+        // (ভালো alone) leads with করে. Requires the trigram bn.dict
+        // regenerated by dictionary-sync; skip on a pre-trigram binary.
+        let dict = get_bn_binary_dict().expect("bn dict loaded");
+        if dict.trigram_pair_count() == 0 {
+            return;
+        }
+        let two = predict_next_words2("আমি", "ভালো", "bn", 5);
+        assert_eq!(
+            two.split('|').next(),
+            Some("আছি"),
+            "two-word prediction after আমি ভালো: {}",
+            two
+        );
+        // Backoff: unknown prev2 still yields bigram predictions for prev.
+        let backoff = predict_next_words2("অজানাশব্দক্স", "ভালো", "bn", 5);
+        assert_eq!(backoff, predict_next_words("ভালো", "bn", 5));
+        // Composing boost: after আমি ভালো, typing আ ranks আছি first.
+        let composing = get_suggestions_with_context2("আ", "bn_borno", 5, "আমি", "ভালো");
+        assert_eq!(
+            composing.split('|').next(),
+            Some("আছি"),
+            "composing after আমি ভালো: {}",
+            composing
         );
     }
 }

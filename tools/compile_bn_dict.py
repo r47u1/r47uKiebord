@@ -3,7 +3,8 @@
 
 This is a faithful Python re-implementation of the Rust code in
 ``native/borno-engine/src/dictionary/combined_parser.rs`` (parsing) and
-``binary_dict.rs::BinaryDict::compile_combined`` (binary ``KBDC`` v5 layout),
+``binary_dict.rs::BinaryDict::compile_combined`` (binary ``KBDC`` v5 layout,
+or v6 when the source carries trigram data),
 so the Bangla dictionary can be rebuilt and validated on machines with no
 Rust/Android toolchain.  Compiling the extracted contents of a dictionary
 that was itself produced by ``compile_combined`` reproduces it byte for
@@ -21,10 +22,14 @@ Subcommands:
     word=<word>,f=<0-255>
       bigram=<next_word>,f=<0-255>
       prev_word[0]=<word>          # means <word> -> <next_word>
+      trigram=<next_word>,f=<0-255>
+      prev_word[1]=<word two back>
+      prev_word[0]=<previous word> # means <two back> <previous> -> <next>
 Lines starting with '#' are comments.  Metadata values must not contain
 ';' and words must not contain ',' (the Rust parser splits on those).
 Bigram followers are stored sorted by frequency descending (stable for
-ties, i.e. file order wins) and truncated to 24 per head word.
+ties, i.e. file order wins) and truncated to 24 per head word; trigram
+followers likewise, truncated to 8 per (prev2, prev1) pair.
 """
 
 import argparse
@@ -37,12 +42,14 @@ import sys
 import time
 
 MAGIC = 0x4B424443  # "KBDC"
-VERSION = 5
+VERSION = 6  # written when trigram data is present
+VERSION_NO_TRIGRAMS = 5
 FLAG_LABELS_U8 = 1
 FLAG_DEGREE_U8 = 2
 MAX_SYMBOLS = 256
 CHECKPOINT_SHIFT = 5
 MAX_FOLLOWERS = 24
+MAX_TRIGRAM_FOLLOWERS = 8
 
 DEFAULT_METADATA = {
     "name": "Kiebord Word Dictionary",
@@ -95,16 +102,21 @@ def _parse_freq(parts):
 
 
 def parse_combined(content):
-    """Return (metadata dict, unigrams [(word, freq)], bigrams {head: [(next, freq)]}).
+    """Return (metadata, unigrams, bigrams, trigrams).
 
-    Bigram follower lists are sorted by frequency descending, stably, exactly
-    as CombinedParser::parse_str does.
+    unigrams: [(word, freq)]; bigrams: {head: [(next, freq)]};
+    trigrams: {(prev2, prev1): [(next, freq)]}.  Follower lists are sorted
+    by frequency descending, stably, exactly as CombinedParser::parse_str.
     """
     meta = dict(DEFAULT_METADATA)
     unigrams = []
     bigrams = {}
+    trigrams = {}
     curr_bigram = None
     curr_bigram_f = 0
+    curr_trigram = None
+    curr_trigram_f = 0
+    curr_prev2 = None
     for line in content.splitlines():
         trimmed = line.strip()
         if not trimmed or trimmed.startswith("#"):
@@ -114,13 +126,31 @@ def parse_combined(content):
             word = parts[0][len("word="):]
             unigrams.append((word, _parse_freq(parts[1:])))
             curr_bigram = None
+            curr_trigram = None
+            curr_prev2 = None
         elif trimmed.startswith("bigram="):
             parts = trimmed.split(",")
             curr_bigram = parts[0][len("bigram="):]
             curr_bigram_f = _parse_freq(parts[1:])
+            curr_trigram = None
+            curr_prev2 = None
+        elif trimmed.startswith("trigram="):
+            parts = trimmed.split(",")
+            curr_trigram = parts[0][len("trigram="):]
+            curr_trigram_f = _parse_freq(parts[1:])
+            curr_prev2 = None
+            curr_bigram = None
+        elif trimmed.startswith("prev_word[1]="):
+            if curr_trigram is not None:
+                curr_prev2 = trimmed[len("prev_word[1]="):]
         elif trimmed.startswith("prev_word[0]="):
             prev = trimmed[len("prev_word[0]="):]
-            if curr_bigram is not None:
+            if curr_trigram is not None and curr_prev2 is not None:
+                trigrams.setdefault((curr_prev2, prev), []).append(
+                    (curr_trigram, curr_trigram_f))
+                curr_trigram = None
+                curr_prev2 = None
+            elif curr_bigram is not None:
                 bigrams.setdefault(prev, []).append((curr_bigram, curr_bigram_f))
                 curr_bigram = None
         elif not unigrams and any(
@@ -130,7 +160,9 @@ def parse_combined(content):
             _apply_header(meta, trimmed)
     for followers in bigrams.values():
         followers.sort(key=lambda wf: -wf[1])  # stable, like Rust sort_by
-    return meta, unigrams, bigrams
+    for followers in trigrams.values():
+        followers.sort(key=lambda wf: -wf[1])
+    return meta, unigrams, bigrams, trigrams
 
 
 def metadata_header(meta):
@@ -149,7 +181,8 @@ def _utf16_units(word):
     return struct.unpack(">%dH" % (len(data) // 2), data) if data else ()
 
 
-def compile_combined(meta, unigrams, bigrams):
+def compile_combined(meta, unigrams, bigrams, trigrams=None):
+    trigrams = trigrams or {}
     # 1. Vocabulary: unigrams + bigram heads/followers, trimmed, sorted.
     #    Rust BTreeSet<String> order == UTF-8 byte order == codepoint order.
     vocab = set()
@@ -159,6 +192,13 @@ def compile_combined(meta, unigrams, bigrams):
     for prev, cands in bigrams.items():
         if prev.strip():
             vocab.add(prev.strip())
+        for nw, _ in cands:
+            if nw.strip():
+                vocab.add(nw.strip())
+    for (prev2, prev1), cands in trigrams.items():
+        for w in (prev2, prev1):
+            if w.strip():
+                vocab.add(w.strip())
         for nw, _ in cands:
             if nw.strip():
                 vocab.add(nw.strip())
@@ -282,13 +322,42 @@ def compile_combined(meta, unigrams, bigrams):
     total_bigrams = len(bigram_followers)
     bigram_head_count = len(bigram_head_nodes)
 
+    # 8b. Trigram section: (prev2_node, prev1_node) pairs sorted
+    # lexicographically, followers freq-descending, truncated to 8.
+    pair_trigrams = []
+    for (prev2, prev1), cands in trigrams.items():
+        if prev2 in word_to_node and prev1 in word_to_node:
+            sorted_cands = sorted(cands, key=lambda wf: -wf[1])
+            followers = [
+                (word_to_node[nw], f)
+                for nw, f in sorted_cands[:MAX_TRIGRAM_FOLLOWERS]
+                if nw in word_to_node
+            ]
+            if followers:
+                pair_trigrams.append(
+                    ((word_to_node[prev2], word_to_node[prev1]), followers))
+    pair_trigrams.sort(key=lambda pf: pf[0])
+
+    trigram_pair_nodes, trigram_run_start = [], []
+    trigram_followers, trigram_freqs = [], []
+    for pair, followers in pair_trigrams:
+        trigram_pair_nodes.append(pair)
+        trigram_run_start.append(len(trigram_followers))
+        for node_id, f in followers:
+            trigram_followers.append(node_id)
+            trigram_freqs.append(f)
+    trigram_run_start.append(len(trigram_followers))
+    total_trigrams = len(trigram_followers)
+    trigram_pair_count = len(trigram_pair_nodes)
+    has_trigrams = trigram_pair_count > 0
+
     # 9. Metadata + section offsets (each section padded to 4 bytes).
     meta = dict(meta)
     if meta["date"] == 0:
         meta["date"] = int(time.time())
     meta_bytes = metadata_header(meta).encode("utf-8")
 
-    header_bytes = 4 + 2 + 2 + 4 * 6 + 12 * 4
+    header_bytes = (4 + 2 + 2 + 4 * 8 + 16 * 4) if has_trigrams else (4 + 2 + 2 + 4 * 6 + 12 * 4)
     cursor = header_bytes
     offsets = []
     section_sizes = [
@@ -305,17 +374,27 @@ def compile_combined(meta, unigrams, bigrams):
         total_bigrams,
         4 + len(meta_bytes),
     ]
+    if has_trigrams:
+        section_sizes += [
+            trigram_pair_count * 8,
+            (trigram_pair_count + 1) * 4,
+            total_trigrams * 4,
+            total_trigrams,
+        ]
     for size in section_sizes:
         offsets.append(cursor)
         cursor += (size + 3) & ~3
 
     # 10. Serialise (all integers big-endian).
     out = bytearray()
-    out += struct.pack(">IHH", MAGIC, VERSION,
+    out += struct.pack(">IHH", MAGIC,
+                       VERSION if has_trigrams else VERSION_NO_TRIGRAMS,
                        (FLAG_LABELS_U8 if labels_are_u8 else 0) | FLAG_DEGREE_U8)
     out += struct.pack(">6I", word_count, node_count, edge_count,
                        symbol_count, total_bigrams, bigram_head_count)
-    out += struct.pack(">12I", *offsets)
+    if has_trigrams:
+        out += struct.pack(">2I", total_trigrams, trigram_pair_count)
+    out += struct.pack(">%dI" % len(offsets), *offsets)
 
     def pad_to(offset):
         out.extend(b"\x00" * (offset - len(out)))
@@ -354,6 +433,17 @@ def compile_combined(meta, unigrams, bigrams):
     out += bytes(bigram_freqs)
     pad_to(offsets[11])
     out += struct.pack(">I", len(meta_bytes)) + meta_bytes
+    if has_trigrams:
+        pad_to(offsets[12])
+        for p2, p1 in trigram_pair_nodes:
+            out += struct.pack(">2I", p2, p1)
+        pad_to(offsets[13])
+        out += struct.pack(">%dI" % (trigram_pair_count + 1), *trigram_run_start)
+        pad_to(offsets[14])
+        if total_trigrams:
+            out += struct.pack(">%dI" % total_trigrams, *trigram_followers)
+        pad_to(offsets[15])
+        out += bytes(trigram_freqs)
     pad_to(cursor)
     return bytes(out)
 
@@ -369,18 +459,29 @@ class BinaryDict:
         magic, self.version, self.flags = struct.unpack_from(">IHH", data, 0)
         if magic != MAGIC:
             raise ValueError("invalid magic (expected KBDC)")
-        if self.version not in (4, VERSION):
+        if self.version not in (4, VERSION_NO_TRIGRAMS, VERSION):
             raise ValueError("unsupported version %d" % self.version)
         (self.word_count, self.node_count, self.edge_count, self.symbol_count,
          self.bigram_count, self.bigram_head_count) = struct.unpack_from(
             ">6I", data, 8)
+        self.has_trigrams = self.version >= 6
+        if self.has_trigrams:
+            (self.trigram_count, self.trigram_pair_count) = struct.unpack_from(
+                ">2I", data, 32)
+            counts_end = 40
+        else:
+            self.trigram_count = 0
+            self.trigram_pair_count = 0
+            counts_end = 32
         self.labels_are_u8 = bool(self.flags & FLAG_LABELS_U8)
-        self.offsets = list(struct.unpack_from(">11I", data, 32))
+        self.offsets = list(struct.unpack_from(
+            ">%dI" % (16 if self.has_trigrams else 11), data, counts_end))
         self.data = data
         self.meta = dict(DEFAULT_METADATA)
-        if self.version >= 5 and len(data) >= 32 + 12 * 4:
-            meta_off = struct.unpack_from(">I", data, 32 + 11 * 4)[0]
-            self.offsets.append(meta_off)
+        if self.version >= 5 and len(data) >= counts_end + 12 * 4:
+            meta_off = struct.unpack_from(">I", data, counts_end + 11 * 4)[0]
+            if not self.has_trigrams:
+                self.offsets.append(meta_off)
             if meta_off + 4 <= len(data):
                 meta_len = struct.unpack_from(">I", data, meta_off)[0]
                 raw = data[meta_off + 4: meta_off + 4 + meta_len]
@@ -399,6 +500,7 @@ class BinaryDict:
         self._words = None        # node_id -> word (only word nodes)
         self._freq = None         # word -> freq
         self._bigrams = None      # head word -> [(next word, freq)] stored order
+        self._trigrams = None     # (prev2, prev1) -> [(next word, freq)]
 
     def edge_label(self, edge):
         if self.labels_are_u8:
@@ -447,12 +549,53 @@ class BinaryDict:
                 self._bigrams[self._words.get(head_node)] = followers
         return self._bigrams
 
+    def trigrams(self):
+        """{(prev2, prev1): [(next, freq), ...]} in stored (ranked) order."""
+        if self._trigrams is None:
+            self.words()
+            self._trigrams = {}
+            if self.has_trigrams:
+                pair_off, run_off = self.offsets[12], self.offsets[13]
+                fol_off, freq_off = self.offsets[14], self.offsets[15]
+                for i in range(self.trigram_pair_count):
+                    p2_node, p1_node = struct.unpack_from(
+                        ">2I", self.data, pair_off + i * 8)
+                    start = struct.unpack_from(">I", self.data, run_off + i * 4)[0]
+                    end = struct.unpack_from(
+                        ">I", self.data, run_off + (i + 1) * 4)[0]
+                    followers = []
+                    for j in range(start, end):
+                        node = struct.unpack_from(
+                            ">I", self.data, fol_off + j * 4)[0]
+                        followers.append(
+                            (self._words.get(node), self.data[freq_off + j]))
+                    self._trigrams[(self._words.get(p2_node),
+                                     self._words.get(p1_node))] = followers
+        return self._trigrams
+
     def predict_next(self, prev_word, limit=10):
         """Mirror of BinaryDict::predict_next (stored order, truncated)."""
         followers = self.bigrams().get(prev_word.strip().lower())
         if followers is None:
             followers = self.bigrams().get(prev_word.strip(), [])
         return [w for w, _ in followers[:limit]]
+
+    def predict_next2(self, prev2_word, prev_word, limit=10):
+        """Trigram followers first, then bigram backoff (engine order)."""
+        words = []
+        tri = self.trigrams().get(
+            (prev2_word.strip(), prev_word.strip()), [])
+        for w, _ in tri:
+            if len(words) >= limit:
+                break
+            if w not in words:
+                words.append(w)
+        for w in self.predict_next(prev_word, limit):
+            if len(words) >= limit:
+                break
+            if w not in words:
+                words.append(w)
+        return words
 
     def audit(self):
         freq = self.words()
@@ -496,6 +639,23 @@ class BinaryDict:
         if len(bigrams) != self.bigram_head_count:
             problems.append("bigram_head_count header %d != %d"
                             % (self.bigram_head_count, len(bigrams)))
+        trigrams = self.trigrams()
+        if sum(len(v) for v in trigrams.values()) != self.trigram_count:
+            problems.append("trigram_count header %d != %d stored"
+                            % (self.trigram_count,
+                               sum(len(v) for v in trigrams.values())))
+        if len(trigrams) != self.trigram_pair_count:
+            problems.append("trigram_pair_count header %d != %d"
+                            % (self.trigram_pair_count, len(trigrams)))
+        for pair, followers in trigrams.items():
+            if any(w is None for w in pair) or any(w is None for w, _ in followers):
+                problems.append("trigram references non-word node")
+                break
+            fs = [f for _, f in followers]
+            if fs != sorted(fs, reverse=True):
+                problems.append("trigram followers of %r not freq-descending"
+                                % (pair,))
+                break
         for head, followers in bigrams.items():
             if head is None or any(w is None for w, _ in followers):
                 problems.append("bigram references non-word node")
@@ -515,6 +675,8 @@ class BinaryDict:
             "edge_count": self.edge_count,
             "bigram_count": self.bigram_count,
             "bigram_head_count": self.bigram_head_count,
+            "trigram_count": self.trigram_count,
+            "trigram_pair_count": self.trigram_pair_count,
             "metadata": self.meta,
             "freq_distinct": len(hist),
             "freq_min": min(hist) if hist else None,
@@ -732,6 +894,8 @@ def main(argv=None):
     p.add_argument("src")
     p.add_argument("--prefix", action="append", default=[])
     p.add_argument("--predict", action="append", default=[])
+    p.add_argument("--predict2", action="append", default=[],
+                   help="'prev2 prev1' two-word prediction probe")
     p.add_argument("--limit", type=int, default=10)
     p.add_argument("--proximity", choices=["borno", "probhat"], default="borno",
                    help="layout proximity model (Rust: bn/bn_borno=borno, "
@@ -741,16 +905,18 @@ def main(argv=None):
 
     if args.cmd == "compile":
         with open(args.src, encoding="utf-8") as fh:
-            meta, unigrams, bigrams = parse_combined(fh.read())
-        data = compile_combined(meta, unigrams, bigrams)
+            meta, unigrams, bigrams, trigrams = parse_combined(fh.read())
+        data = compile_combined(meta, unigrams, bigrams, trigrams)
         with open(args.dst, "wb") as fh:
             fh.write(data)
-        print("compiled %s -> %s (%d bytes, %d unigram lines, %d bigram heads)"
-              % (args.src, args.dst, len(data), len(unigrams), len(bigrams)))
+        print("compiled %s -> %s (%d bytes, %d unigram lines, %d bigram heads, "
+              "%d trigram pairs)"
+              % (args.src, args.dst, len(data), len(unigrams), len(bigrams),
+                 len(trigrams)))
     elif args.cmd == "extract":
         with open(args.src, "rb") as fh:
             d = BinaryDict(fh.read())
-        freq, bigrams = d.words(), d.bigrams()
+        freq, bigrams, trigrams = d.words(), d.bigrams(), d.trigrams()
         lines = [metadata_header(d.meta)]
         for word in sorted(freq):
             lines.append("word=%s,f=%d" % (word, freq[word]))
@@ -758,10 +924,15 @@ def main(argv=None):
             for nxt, f in bigrams[head]:
                 lines.append("  bigram=%s,f=%d" % (nxt, f))
                 lines.append("  prev_word[0]=%s" % head)
+        for prev2, prev1 in sorted(trigrams):
+            for nxt, f in trigrams[(prev2, prev1)]:
+                lines.append("  trigram=%s,f=%d" % (nxt, f))
+                lines.append("  prev_word[1]=%s" % prev2)
+                lines.append("  prev_word[0]=%s" % prev1)
         with open(args.dst, "w", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
-        print("extracted %s -> %s (%d words, %d bigram heads)"
-              % (args.src, args.dst, len(freq), len(bigrams)))
+        print("extracted %s -> %s (%d words, %d bigram heads, %d trigram pairs)"
+              % (args.src, args.dst, len(freq), len(bigrams), len(trigrams)))
     elif args.cmd == "audit":
         with open(args.src, "rb") as fh:
             d = BinaryDict(fh.read())
@@ -785,6 +956,13 @@ def main(argv=None):
         for prev in args.predict:
             print("predict(%r): %s" % (
                 prev, ", ".join(d.predict_next(prev, args.limit)) or "(none)"))
+        for pair in args.predict2:
+            parts = pair.split()
+            if len(parts) == 2:
+                print("predict2(%r, %r): %s" % (
+                    parts[0], parts[1],
+                    ", ".join(d.predict_next2(parts[0], parts[1], args.limit))
+                    or "(none)"))
     return 0
 
 

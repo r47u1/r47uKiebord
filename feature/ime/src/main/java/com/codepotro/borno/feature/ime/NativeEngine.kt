@@ -60,6 +60,9 @@ object NativeEngine {
     external fun getSuggestionsWithContext(prefix: String, lang: String, maxResults: Int, prevWord: String): String
 
     @JvmStatic
+    external fun getSuggestionsWithContext2(prefix: String, lang: String, maxResults: Int, prev2Word: String, prevWord: String): String
+
+    @JvmStatic
     external fun isWord(word: String, lang: String): Boolean
 
     @JvmStatic
@@ -67,6 +70,9 @@ object NativeEngine {
 
     @JvmStatic
     external fun predictNextWords(prevWord: String, lang: String, maxResults: Int): String
+
+    @JvmStatic
+    external fun predictNextWords2(prev2Word: String, prevWord: String, lang: String, maxResults: Int): String
 
     @JvmStatic
     external fun registerLayoutProximityRows(layoutId: String, rows: Array<String>): Boolean
@@ -318,14 +324,18 @@ object NativeEngine {
         prefix: String,
         lang: String,
         maxResults: Int = 5,
-        prevWord: String = ""
+        prevWord: String = "",
+        prev2Word: String = ""
     ): List<String> {
         if (!isLoaded) return emptyList()
         return try {
-            val raw = if (prevWord.isBlank()) {
-                getSuggestions(prefix, lang, maxResults)
-            } else {
-                getSuggestionsWithContext(prefix, lang, maxResults, prevWord.trim())
+            val raw = when {
+                prevWord.isBlank() -> getSuggestions(prefix, lang, maxResults)
+                prev2Word.isBlank() ->
+                    getSuggestionsWithContext(prefix, lang, maxResults, prevWord.trim())
+                else -> getSuggestionsWithContext2(
+                    prefix, lang, maxResults, prev2Word.trim(), prevWord.trim()
+                )
             }
             if (raw.isEmpty()) emptyList() else raw.split("|").filter { it.isNotEmpty() }
         } catch (_: Throwable) {
@@ -333,12 +343,22 @@ object NativeEngine {
         }
     }
 
-    fun queryNextWords(prevWord: String, lang: String, maxResults: Int = 3): List<String> {
+    fun queryNextWords(
+        prevWord: String,
+        lang: String,
+        maxResults: Int = 3,
+        prev2Word: String = ""
+    ): List<String> {
         // Blank prevWord is allowed: the engine falls back to top unigrams
         // (sentence start), so the prediction strip is never empty.
+        // With prev2Word, trigram followers lead and bigram/unigram back off.
         if (!isLoaded) return emptyList()
         return try {
-            val raw = predictNextWords(prevWord.trim(), lang, maxResults)
+            val raw = if (prev2Word.isBlank()) {
+                predictNextWords(prevWord.trim(), lang, maxResults)
+            } else {
+                predictNextWords2(prev2Word.trim(), prevWord.trim(), lang, maxResults)
+            }
             if (raw.isEmpty()) emptyList() else raw.split("|").filter { it.isNotEmpty() }
         } catch (_: Throwable) {
             emptyList()

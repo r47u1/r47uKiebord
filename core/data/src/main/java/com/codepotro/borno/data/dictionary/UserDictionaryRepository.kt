@@ -62,6 +62,12 @@ class UserDictionaryRepository internal constructor(
     private val bigramFrequencies = ConcurrentHashMap<String, ConcurrentHashMap<String, Int>>()
     private val bigramLastUsed = ConcurrentHashMap<String, ConcurrentHashMap<String, Long>>()
 
+    // 2b. Trigrams (two-word context): "prev2 prev1" (both lowercase; learned
+    // words never contain whitespace, so the space separator is unambiguous)
+    // -> { nextWord: count / last-used }
+    private val trigramFrequencies = ConcurrentHashMap<String, ConcurrentHashMap<String, Int>>()
+    private val trigramLastUsed = ConcurrentHashMap<String, ConcurrentHashMap<String, Long>>()
+
     // 3. Gesture committed words: word -> count / last-used
     private val gestureWords = ConcurrentHashMap<String, Int>()
     private val gestureLastUsed = ConcurrentHashMap<String, Long>()
@@ -88,7 +94,12 @@ class UserDictionaryRepository internal constructor(
      * only promoted to learned/suggestible status upon reaching MIN_LEARN_OCCURRENCES (>= 2).
      * Junk tokens rejected by [isLearnableWord] are not recorded at all.
      */
-    fun recordWord(word: String, prevWord: String? = null, isGesture: Boolean = false) {
+    fun recordWord(
+        word: String,
+        prevWord: String? = null,
+        prev2Word: String? = null,
+        isGesture: Boolean = false
+    ) {
         val cleanWord = normalizeBengali(word.trim())
         if (!isLearnableWord(cleanWord)) return
         val now = clock()
@@ -104,6 +115,7 @@ class UserDictionaryRepository internal constructor(
 
         // 2. Increment bigram frequency if prevWord exists and is itself learnable
         var newBigramCount = 0
+        var newTrigramCount = 0
         if (!prevWord.isNullOrBlank()) {
             val cleanPrev = normalizeBengali(prevWord.trim()).lowercase()
             if (isLearnableWord(cleanPrev)) {
@@ -114,6 +126,23 @@ class UserDictionaryRepository internal constructor(
                     updated
                 }
                 bigramLastUsed.computeIfAbsent(cleanPrev) { ConcurrentHashMap() }[cleanWord] = now
+
+                // 2b. Increment trigram frequency when the word two back is
+                // also known and learnable, so his own repeated phrases
+                // (আমি ভালো -> আছি) predict from two-word context.
+                if (!prev2Word.isNullOrBlank()) {
+                    val cleanPrev2 = normalizeBengali(prev2Word.trim()).lowercase()
+                    if (isLearnableWord(cleanPrev2)) {
+                        val key = "$cleanPrev2 $cleanPrev"
+                        val triMap = trigramFrequencies.computeIfAbsent(key) { ConcurrentHashMap() }
+                        triMap.compute(cleanWord) { _, old ->
+                            val updated = ((old ?: 0) + 1).coerceAtMost(100_000)
+                            newTrigramCount = updated
+                            updated
+                        }
+                        trigramLastUsed.computeIfAbsent(key) { ConcurrentHashMap() }[cleanWord] = now
+                    }
+                }
             }
         }
 
@@ -145,11 +174,20 @@ class UserDictionaryRepository internal constructor(
                 bigramLastUsed.remove(it.key)
             }
         }
+        if (trigramFrequencies.size > MAX_TRIGRAM_PAIRS) {
+            val toRemove = trigramFrequencies.entries.filter { pairEntry ->
+                pairEntry.value.values.all { it < MIN_LEARN_OCCURRENCES }
+            }.take(300)
+            toRemove.forEach {
+                trigramFrequencies.remove(it.key)
+                trigramLastUsed.remove(it.key)
+            }
+        }
 
         // Performance optimization: only schedule disk save if the word or bigram has reached
         // the minimum learning threshold (>= 2 occurrences). A single use stays a transient
         // in-memory candidate, so one-off typos cost no disk writes and are never suggested.
-        if (newWordCount >= MIN_LEARN_OCCURRENCES || newBigramCount >= MIN_LEARN_OCCURRENCES || newGestureCount >= MIN_LEARN_OCCURRENCES) {
+        if (newWordCount >= MIN_LEARN_OCCURRENCES || newBigramCount >= MIN_LEARN_OCCURRENCES || newTrigramCount >= MIN_LEARN_OCCURRENCES || newGestureCount >= MIN_LEARN_OCCURRENCES) {
             if (newWordCount >= MIN_LEARN_OCCURRENCES || newGestureCount >= MIN_LEARN_OCCURRENCES) {
                 refreshLearnedWordsFlow()
             }
@@ -227,6 +265,14 @@ class UserDictionaryRepository internal constructor(
             bigramLastUsed.forEach { (prev, nextTimes) ->
                 bigramFrequencies[prev]?.let { nextTimes.keys.retainAll(it.keys) }
             }
+            trigramFrequencies.values.forEach { nextMap ->
+                nextMap.entries.removeIf { it.value < MIN_LEARN_OCCURRENCES }
+            }
+            trigramFrequencies.entries.removeIf { it.value.isEmpty() }
+            trigramLastUsed.keys.retainAll(trigramFrequencies.keys)
+            trigramLastUsed.forEach { (pair, nextTimes) ->
+                trigramFrequencies[pair]?.let { nextTimes.keys.retainAll(it.keys) }
+            }
             gestureWords.entries.removeIf { it.value < MIN_LEARN_OCCURRENCES }
             gestureLastUsed.keys.retainAll(gestureWords.keys)
 
@@ -279,6 +325,44 @@ class UserDictionaryRepository internal constructor(
             .map { it.key }
             .take(limit)
             .toList()
+    }
+
+    /**
+     * Two-word-context variant: learned trigram followers of
+     * ([prev2Word], [prevWord]) first, then bigram followers of [prevWord]
+     * fill the remaining slots (backoff). Same thresholds/ranking as
+     * [getNextWords].
+     */
+    fun getNextWords(
+        prev2Word: String,
+        prevWord: String,
+        limit: Int = 5,
+        filter: ((String) -> Boolean)? = null
+    ): List<String> {
+        val cleanPrev = normalizeBengali(prevWord.trim()).lowercase()
+        val cleanPrev2 = normalizeBengali(prev2Word.trim()).lowercase()
+        if (cleanPrev.isEmpty()) return emptyList()
+        if (cleanPrev2.isEmpty()) return getNextWords(prevWord, limit, filter)
+
+        val now = clock()
+        val triMap = trigramFrequencies["$cleanPrev2 $cleanPrev"]
+        val triTimes = trigramLastUsed["$cleanPrev2 $cleanPrev"]
+        val trigramNext = triMap?.entries
+            ?.asSequence()
+            ?.filter { entry ->
+                entry.value >= MIN_LEARN_OCCURRENCES &&
+                entry.key.length >= MIN_LEARN_LENGTH &&
+                (filter == null || filter(entry.key))
+            }
+            ?.sortedByDescending { recencyScore(it.value, triTimes?.get(it.key) ?: 0L, now) }
+            ?.map { it.key }
+            ?.take(limit)
+            ?.toList()
+            ?: emptyList()
+        if (trigramNext.size >= limit) return trigramNext
+        val bigramNext = getNextWords(prevWord, limit, filter)
+            .filter { it !in trigramNext }
+        return (trigramNext + bigramNext).take(limit)
     }
 
     /**
@@ -364,7 +448,16 @@ class UserDictionaryRepository internal constructor(
                 bigramLastUsed[prev]?.remove(clean)
             }
         }
-        if (hadWord || hadGesture || hadBigram || hadNextBigram) {
+        var hadTrigram = false
+        trigramFrequencies.entries.removeIf { (pair, nextMap) ->
+            val inPair = pair.split(' ').any { it == cleanLower }
+            val asNext = nextMap.remove(clean) != null
+            if (asNext) trigramLastUsed[pair]?.remove(clean)
+            if (inPair || asNext) hadTrigram = true
+            inPair || nextMap.isEmpty()
+        }
+        trigramLastUsed.keys.retainAll(trigramFrequencies.keys)
+        if (hadWord || hadGesture || hadBigram || hadNextBigram || hadTrigram) {
             if (hadWord || hadGesture) {
                 refreshLearnedWordsFlow()
             }
@@ -405,6 +498,8 @@ class UserDictionaryRepository internal constructor(
         wordLastUsed.clear()
         bigramFrequencies.clear()
         bigramLastUsed.clear()
+        trigramFrequencies.clear()
+        trigramLastUsed.clear()
         gestureWords.clear()
         gestureLastUsed.clear()
         _learnedWordsFlow.value = emptyList()
@@ -467,6 +562,26 @@ class UserDictionaryRepository internal constructor(
             }
             root.put("bigrams", bigramsObj)
             root.put("bigramTimes", bigramTimesObj)
+
+            // Trigrams (additive in version 2: older builds ignore them)
+            val trigramsObj = JSONObject()
+            val trigramTimesObj = JSONObject()
+            trigramFrequencies.forEach { (pair, nextMap) ->
+                val subObj = JSONObject()
+                val subTimesObj = JSONObject()
+                nextMap.forEach { (next, count) ->
+                    if (count >= MIN_LEARN_OCCURRENCES && next.length >= MIN_LEARN_LENGTH) {
+                        subObj.put(next, count)
+                        trigramLastUsed[pair]?.get(next)?.let { subTimesObj.put(next, it) }
+                    }
+                }
+                if (subObj.length() > 0) {
+                    trigramsObj.put(pair, subObj)
+                    trigramTimesObj.put(pair, subTimesObj)
+                }
+            }
+            root.put("trigrams", trigramsObj)
+            root.put("trigramTimes", trigramTimesObj)
 
             // Gestures
             val gesturesObj = JSONObject()
@@ -544,6 +659,37 @@ class UserDictionaryRepository internal constructor(
                             if (nextMap.isEmpty()) {
                                 bigramFrequencies.remove(prev, nextMap)
                                 bigramLastUsed.remove(prev, nextTimes)
+                            }
+                        }
+                    }
+                }
+
+                // Load trigrams (absent in older files)
+                val trigramsObj = root.optJSONObject("trigrams")
+                val trigramTimesObj = root.optJSONObject("trigramTimes")
+                if (trigramsObj != null) {
+                    val pairKeys = trigramsObj.keys()
+                    while (pairKeys.hasNext()) {
+                        val pair = pairKeys.next()
+                        val parts = pair.split(' ')
+                        if (parts.size != 2 || parts.any { it.length < MIN_LEARN_LENGTH }) continue
+                        val subObj = trigramsObj.optJSONObject(pair)
+                        val subTimesObj = trigramTimesObj?.optJSONObject(pair)
+                        if (subObj != null) {
+                            val nextMap = trigramFrequencies.computeIfAbsent(pair) { ConcurrentHashMap() }
+                            val nextTimes = trigramLastUsed.computeIfAbsent(pair) { ConcurrentHashMap() }
+                            val nextKeys = subObj.keys()
+                            while (nextKeys.hasNext()) {
+                                val next = nextKeys.next()
+                                val count = subObj.optInt(next, 0)
+                                if (next.length >= MIN_LEARN_LENGTH && count >= MIN_LEARN_OCCURRENCES) {
+                                    nextMap.putIfAbsent(next, count)
+                                    nextTimes.putIfAbsent(next, subTimesObj?.optLong(next, loadTime) ?: loadTime)
+                                }
+                            }
+                            if (nextMap.isEmpty()) {
+                                trigramFrequencies.remove(pair, nextMap)
+                                trigramLastUsed.remove(pair, nextTimes)
                             }
                         }
                     }
@@ -637,6 +783,7 @@ class UserDictionaryRepository internal constructor(
         private const val MAX_WORD_LENGTH = 64
         private const val MAX_UNIGRAMS = 4000
         private const val MAX_BIGRAM_PREVS = 3000
+        private const val MAX_TRIGRAM_PAIRS = 3000
 
         @Volatile
         private var instance: UserDictionaryRepository? = null

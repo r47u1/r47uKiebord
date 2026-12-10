@@ -1278,8 +1278,8 @@ class KiebordService : InputMethodService() {
             if (cursorMovedAway) {
                 val wordToLearn = translitMgr.currentTransliteration.trim()
                 if (canLearnFromCurrentEditor() && wordToLearn.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
-                    val prevWord = getPrecedingWord(excludeComposing = true).takeIf { it.isNotBlank() }
-                    userDictionaryRepo.recordWord(wordToLearn, prevWord)
+                    val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
+                    userDictionaryRepo.recordWord(wordToLearn, prevWord.takeIf { it.isNotBlank() }, prev2Word.takeIf { it.isNotBlank() })
                 }
 
                 translitMgr.reset()
@@ -1368,8 +1368,8 @@ class KiebordService : InputMethodService() {
             // or the host editor invalidated the composing span.
             val wordToLearn = BengaliBstiEngine.cleanPending(composingBuffer.toString()).trim()
             if (canLearnFromCurrentEditor() && wordToLearn.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
-                val prevWord = getPrecedingWord(excludeComposing = true).takeIf { it.isNotBlank() }
-                userDictionaryRepo.recordWord(wordToLearn, prevWord)
+                val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
+                userDictionaryRepo.recordWord(wordToLearn, prevWord.takeIf { it.isNotBlank() }, prev2Word.takeIf { it.isNotBlank() })
             }
 
             clearComposingState()
@@ -1896,8 +1896,8 @@ class KiebordService : InputMethodService() {
         if (translitMgr.isComposing) {
             val word = translitMgr.currentTransliteration.trim()
             if (canLearnFromCurrentEditor() && word.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
-                val prevWord = getPrecedingWord(excludeComposing = true).takeIf { it.isNotBlank() }
-                userDictionaryRepo.recordWord(word, prevWord)
+                val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
+                userDictionaryRepo.recordWord(word, prevWord.takeIf { it.isNotBlank() }, prev2Word.takeIf { it.isNotBlank() })
             }
             translitMgr.reset()
             wasComposing = true
@@ -1906,8 +1906,8 @@ class KiebordService : InputMethodService() {
             val word = composingBuffer.toString().trim()
             val clean = BengaliBstiEngine.cleanPending(word)
             if (canLearnFromCurrentEditor() && clean.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
-                val prevWord = getPrecedingWord(excludeComposing = true).takeIf { it.isNotBlank() }
-                userDictionaryRepo.recordWord(clean, prevWord)
+                val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
+                userDictionaryRepo.recordWord(clean, prevWord.takeIf { it.isNotBlank() }, prev2Word.takeIf { it.isNotBlank() })
             }
             if (composingBuffer.contains("\u200B")) {
                 ic?.setComposingText(clean, 1)
@@ -2101,8 +2101,8 @@ class KiebordService : InputMethodService() {
                             if (canLearnFromCurrentEditor() && preferencesState.learnedWordsEnabled && !activeLayout.noLearnedWords && !primaryAlphaLayout.noLearnedWords &&
                                 translitMgr.isComposing && word.length >= UserDictionaryRepository.MIN_LEARN_LENGTH
                             ) {
-                                val prevWord = getPrecedingWord(excludeComposing = true)
-                                userDictionaryRepo.recordWord(word, prevWord)
+                                val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
+                                userDictionaryRepo.recordWord(word, prevWord, prev2Word)
                             }
                             finishComposing()
                             commitCharacterWithPunctuationHandling(ic, text)
@@ -2129,8 +2129,8 @@ class KiebordService : InputMethodService() {
                         } else {
                             val word = composingBuffer.toString().trim()
                             if (canLearnFromCurrentEditor() && preferencesState.learnedWordsEnabled && word.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
-                                val prevWord = getPrecedingWord(excludeComposing = true)
-                                userDictionaryRepo.recordWord(word, prevWord)
+                                val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
+                                userDictionaryRepo.recordWord(word, prevWord, prev2Word)
                             }
                             finishComposing()
                             commitCharacterWithPunctuationHandling(ic, text)
@@ -2154,8 +2154,8 @@ class KiebordService : InputMethodService() {
                         } else {
                             val word = composingBuffer.toString().trim()
                             if (canLearnFromCurrentEditor() && preferencesState.learnedWordsEnabled && word.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
-                                val prevWord = getPrecedingWord(excludeComposing = true)
-                                userDictionaryRepo.recordWord(word, prevWord)
+                                val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
+                                userDictionaryRepo.recordWord(word, prevWord, prev2Word)
                             }
                             finishComposing()
                             commitCharacterWithPunctuationHandling(ic, text)
@@ -2185,8 +2185,8 @@ class KiebordService : InputMethodService() {
                         } else {
                             val word = composingBuffer.toString().trim()
                             if (canLearnFromCurrentEditor() && preferencesState.learnedWordsEnabled && word.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
-                                val prevWord = getPrecedingWord(excludeComposing = true)
-                                userDictionaryRepo.recordWord(word, prevWord)
+                                val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
+                                userDictionaryRepo.recordWord(word, prevWord, prev2Word)
                             }
                             finishComposing()
                             commitCharacterWithPunctuationHandling(ic, text)
@@ -2228,8 +2228,8 @@ class KiebordService : InputMethodService() {
                         } else {
                             val cleanWord = BengaliBstiEngine.cleanPending(composingBuffer.toString().trim())
                             if (canLearnFromCurrentEditor() && preferencesState.learnedWordsEnabled && cleanWord.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
-                                val prevWord = getPrecedingWord(excludeComposing = true)
-                                userDictionaryRepo.recordWord(cleanWord, prevWord)
+                                val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
+                                userDictionaryRepo.recordWord(cleanWord, prevWord, prev2Word)
                             }
                             finishComposing()
                             commitCharacterWithPunctuationHandling(ic, text)
@@ -2239,8 +2239,8 @@ class KiebordService : InputMethodService() {
                     else -> {
                         val word = composingBuffer.toString().trim()
                         if (canLearnFromCurrentEditor() && preferencesState.learnedWordsEnabled && word.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
-                            val prevWord = getPrecedingWord(excludeComposing = true)
-                            userDictionaryRepo.recordWord(word, prevWord)
+                            val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
+                            userDictionaryRepo.recordWord(word, prevWord, prev2Word)
                         }
                         finishComposing()
                         commitCharacterWithPunctuationHandling(ic, text)
@@ -2526,8 +2526,8 @@ class KiebordService : InputMethodService() {
                     if (canLearnFromCurrentEditor() && preferencesState.learnedWordsEnabled && !activeLayout.noLearnedWords && !primaryAlphaLayout.noLearnedWords &&
                         cleanCommitted.length >= UserDictionaryRepository.MIN_LEARN_LENGTH
                     ) {
-                        val prevWord = getPrecedingWord(excludeComposing = true).takeIf { it.isNotBlank() }
-                        userDictionaryRepo.recordWord(cleanCommitted, prevWord)
+                        val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
+                        userDictionaryRepo.recordWord(cleanCommitted, prevWord.takeIf { it.isNotBlank() }, prev2Word.takeIf { it.isNotBlank() })
                     }
                     ic.commitText(committed + " ", 1)
                     translitMgr.reset()
@@ -2550,8 +2550,8 @@ class KiebordService : InputMethodService() {
                         val committed = shortcutMatch ?: BengaliBstiEngine.cleanPending(raw)
                         val cleanCommitted = committed.trim()
                         if (canLearnFromCurrentEditor() && preferencesState.learnedWordsEnabled && cleanCommitted.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
-                            val prevWord = getPrecedingWord(excludeComposing = true).takeIf { it.isNotBlank() }
-                            userDictionaryRepo.recordWord(cleanCommitted, prevWord)
+                            val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
+                            userDictionaryRepo.recordWord(cleanCommitted, prevWord.takeIf { it.isNotBlank() }, prev2Word.takeIf { it.isNotBlank() })
                         }
                         ic.commitText(committed + " ", 1)
                         clearComposingState()
@@ -4286,6 +4286,34 @@ class KiebordService : InputMethodService() {
     }
 
     /**
+     * Up to [count] last tokens of [s], in reading order. Stops at a
+     * sentence boundary (. ! ? । or newline) so two-word context never
+     * reaches across sentences.
+     */
+    private fun lastTokens(s: String, count: Int): List<String> {
+        val tokens = mutableListOf<String>()
+        var end = s.length
+        while (tokens.size < count) {
+            var crossedSentenceBoundary = false
+            while (end > 0 && (isPrecedingWordDelimiter(s[end - 1]) || s[end - 1] == '।')) {
+                if (s[end - 1] in ".!?।\n") crossedSentenceBoundary = true
+                end--
+            }
+            if (end == 0) break
+            // A boundary in the gap before this token means it starts a new
+            // sentence; earlier tokens are not its context.
+            if (crossedSentenceBoundary && tokens.isNotEmpty()) break
+            var start = end
+            while (start > 0 && !isPrecedingWordDelimiter(s[start - 1]) && s[start - 1] != '।') {
+                start--
+            }
+            tokens.add(0, s.substring(start, end))
+            end = start
+        }
+        return tokens
+    }
+
+    /**
      * Normalizes decomposed Bengali nukta forms (য+়, ড+়, ঢ+়) to the
      * precomposed codepoints (য়, ড়, ঢ়) used by the dictionary, so words
      * typed on other keyboards still match prediction/learned lookups.
@@ -4298,10 +4326,18 @@ class KiebordService : InputMethodService() {
             .replace("\u09A2\u09BC", "\u09DD")
     }
 
-    private fun getPrecedingWord(excludeComposing: Boolean = false): String {
-        val ic = currentInputConnection ?: return ""
-        val text = ic.getTextBeforeCursor(100, 0)?.toString() ?: return ""
-        if (text.isEmpty()) return ""
+    private fun getPrecedingWord(excludeComposing: Boolean = false): String =
+        getPrecedingWords(excludeComposing).second
+
+    /**
+     * The last two committed words before the cursor as
+     * (word two back, previous word) for trigram prediction/boost and
+     * learned-trigram recording. Either may be empty.
+     */
+    private fun getPrecedingWords(excludeComposing: Boolean = false): Pair<String, String> {
+        val ic = currentInputConnection ?: return "" to ""
+        val text = ic.getTextBeforeCursor(200, 0)?.toString() ?: return "" to ""
+        if (text.isEmpty()) return "" to ""
 
         val translitMgr = getTransliterationManager()
         val isCurrentlyComposing = translitMgr.isComposing || composingBuffer.isNotEmpty()
@@ -4319,13 +4355,28 @@ class KiebordService : InputMethodService() {
                 composing.isNotEmpty() && text.trimEnd().endsWith(composing) -> text.trimEnd().dropLast(composing.length)
                 raw.isNotEmpty() && text.endsWith(raw) -> text.dropLast(raw.length)
                 raw.isNotEmpty() && text.trimEnd().endsWith(raw) -> text.trimEnd().dropLast(raw.length)
-                else -> return normalizeBengaliText(secondToLastToken(text))
+                else -> {
+                    // Composing text not found at the end: it is the last
+                    // token, so context is the two tokens before it.
+                    val tokens = lastTokens(text, 3).dropLast(1)
+                    return when (tokens.size) {
+                        0 -> "" to ""
+                        1 -> "" to normalizeBengaliText(tokens[0])
+                        else -> normalizeBengaliText(tokens[tokens.size - 2]) to
+                            normalizeBengaliText(tokens.last())
+                    }
+                }
             }
         } else {
             text
         }
 
-        return normalizeBengaliText(lastToken(textToProcess))
+        val tokens = lastTokens(textToProcess, 2)
+        return when (tokens.size) {
+            0 -> "" to ""
+            1 -> "" to normalizeBengaliText(tokens[0])
+            else -> normalizeBengaliText(tokens[0]) to normalizeBengaliText(tokens[1])
+        }
     }
 
     private fun handleCandidateSelect(candidate: SuggestionCandidate) {
@@ -4381,10 +4432,10 @@ class KiebordService : InputMethodService() {
         }
 
         if (isGestureAlternativeActive && lastGestureCommittedWord.isNotEmpty()) {
-            val prevWord = getPrecedingWord(excludeComposing = true)
+            val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
             if (canLearnFromCurrentEditor() && preferencesState.learnedWordsEnabled && candidateText.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
                 repeat(3) {
-                    userDictionaryRepo.recordWord(candidateText, prevWord, isGesture = true)
+                    userDictionaryRepo.recordWord(candidateText, prevWord, prev2Word, isGesture = true)
                 }
             }
             ic.deleteSurroundingText(lastGestureCommittedWord.length, 0)
@@ -4397,8 +4448,8 @@ class KiebordService : InputMethodService() {
         }
 
         if (canLearnFromCurrentEditor() && preferencesState.learnedWordsEnabled && candidateText.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
-            val prevWord = getPrecedingWord(excludeComposing = true)
-            userDictionaryRepo.recordWord(candidateText, prevWord)
+            val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
+            userDictionaryRepo.recordWord(candidateText, prevWord, prev2Word)
         }
         val translitMgr = getTransliterationManager()
         if (canLearnFromCurrentEditor() &&
@@ -4607,8 +4658,8 @@ class KiebordService : InputMethodService() {
                     )
                     val textToCommit = if (shouldInsertSpace) "$primaryText " else primaryText
                     if (canLearnFromCurrentEditor() && preferencesState.learnedWordsEnabled && primaryText.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
-                        val prevWord = getPrecedingWord()
-                        userDictionaryRepo.recordWord(primaryText, prevWord, isGesture = false)
+                        val (prev2Word, prevWord) = getPrecedingWords()
+                        userDictionaryRepo.recordWord(primaryText, prevWord, prev2Word, isGesture = false)
                     }
                     finishComposing()
                     lastGestureCommittedWord = textToCommit
@@ -4822,11 +4873,11 @@ class KiebordService : InputMethodService() {
                 // transliteration prefix, boosted by previous-word context.
                 var dictMatches = emptyList<String>()
                 if (primaryWord.isNotEmpty()) {
-                    val prevWord = getPrecedingWord(excludeComposing = true)
+                    val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
                     dictMatches = if (preferencesState.bengaliSmartPhonetic && activeLayout.id == KiebordPreferences.LAYOUT_BN_BORNO) {
-                        NativeEngine.querySuggestions(primaryWord, activeLayout.id, 12, prevWord)
+                        NativeEngine.querySuggestions(primaryWord, activeLayout.id, 12, prevWord, prev2Word)
                     } else {
-                        NativeEngine.querySuggestions(primaryWord, "bn_exact", 12, prevWord)
+                        NativeEngine.querySuggestions(primaryWord, "bn_exact", 12, prevWord, prev2Word)
                     }.filter { it != primaryWord && !containsLatinText(it) }
 
                     for (match in dictMatches) {
@@ -4875,13 +4926,14 @@ class KiebordService : InputMethodService() {
                     activeSuggestions = emptyList()
                     return
                 }
-                val prev = getPrecedingWord()
+                val (prev2, prev) = getPrecedingWords()
                 val learnedNext = if (preferencesState.learnedWordsEnabled && prev.isNotEmpty()) {
-                    userDictionaryRepo.getNextWords(prev, 5) { !containsLatinText(it) }
+                    userDictionaryRepo.getNextWords(prev2, prev, 5) { !containsLatinText(it) }
                 } else emptyList()
                 val predLang = if (isBanglaLayout(activeLayout)) "bn" else activeLayout.id
-                // Engine falls back to top unigrams for unknown/empty prev.
-                val predictions = NativeEngine.queryNextWords(prev, predLang, 10)
+                // Trigram followers lead; engine backs off to bigram, then
+                // top unigrams for unknown/empty prev.
+                val predictions = NativeEngine.queryNextWords(prev, predLang, 10, prev2)
                     .filter { !containsLatinText(it) }
                 val merged = (learnedNext + predictions).distinct().take(12)
                 activeSuggestions = filterAndMarkCandidates(merged.mapIndexed { idx, word ->
@@ -4913,9 +4965,9 @@ class KiebordService : InputMethodService() {
                 } else emptyList()
                 (direct + lower).distinct()
             } else emptyList()
+            val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
             val matches = NativeEngine.querySuggestions(
-                queryPrefix, config.dictLang, 12,
-                getPrecedingWord(excludeComposing = true)
+                queryPrefix, config.dictLang, 12, prevWord, prev2Word
             ).filter(config.isValidCandidate)
 
             val rawMergedWords = if (shortcutWords.isNotEmpty()) {
@@ -4979,12 +5031,13 @@ class KiebordService : InputMethodService() {
                 activeSuggestions = emptyList()
                 return
             }
-            val prev = getPrecedingWord()
+            val (prev2, prev) = getPrecedingWords()
             val learnedNext = if (preferencesState.learnedWordsEnabled && prev.isNotEmpty()) {
-                userDictionaryRepo.getNextWords(prev, 5, config.isValidCandidate)
+                userDictionaryRepo.getNextWords(prev2, prev, 5, config.isValidCandidate)
             } else emptyList()
-            // Engine falls back to top unigrams for unknown/empty prev.
-            val predictions = NativeEngine.queryNextWords(prev, config.dictLang, 10)
+            // Trigram followers lead; engine backs off to bigram, then
+            // top unigrams for unknown/empty prev.
+            val predictions = NativeEngine.queryNextWords(prev, config.dictLang, 10, prev2)
                 .filter(config.isValidCandidate)
             val merged = (learnedNext + predictions).distinct().take(12)
             rawNextWordPredictions = merged

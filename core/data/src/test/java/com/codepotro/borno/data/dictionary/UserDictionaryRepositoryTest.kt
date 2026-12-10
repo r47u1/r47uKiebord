@@ -356,4 +356,25 @@ class UserDictionaryRepositoryTest {
         assertTrue(repo.isLearned("developer"))
         assertEquals(listOf("developer"), repo.getCompletions("dev"))
     }
+
+    @Test
+    fun testLearnedTrigramsTwoWordContext() {
+        val repo = UserDictionaryRepository(tempFolder.root)
+
+        // Bigram context alone: ভালো -> করে is the learned habit.
+        repeat(3) { repo.recordWord("করে", prevWord = "ভালো") }
+        // Two-word context: আমি ভালো -> আছি.
+        repo.recordWord("আছি", prevWord = "ভালো", prev2Word = "আমি")
+        // Not suggestible after a single use, even with two-word context.
+        assertEquals(listOf("করে"), repo.getNextWords("আমি", "ভালো"))
+
+        repo.recordWord("আছি", prevWord = "ভালো", prev2Word = "আমি")
+        // Trigram follower leads, bigram follower backs off behind it.
+        assertEquals(listOf("আছি", "করে"), repo.getNextWords("আমি", "ভালো"))
+        // Unknown prev2 falls back to plain bigram prediction.
+        assertEquals(repo.getNextWords("ভালো"), repo.getNextWords("অজানা", "ভালো"))
+        // Unlearning the follower removes it from trigram predictions too.
+        repo.unlearnWord("আছি")
+        assertEquals(listOf("করে"), repo.getNextWords("আমি", "ভালো"))
+    }
 }
