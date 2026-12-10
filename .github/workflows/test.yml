@@ -1,0 +1,152 @@
+name: Test
+
+# Runs on every branch push and on PRs targeting main.
+# Note: a same-repo PR branch therefore gets two runs (push + pull_request).
+# To avoid that duplication, change the push branches below to [main] and
+# rely on PRs for feature-branch CI.
+on:
+  push:
+    branches: ["**"] # branch pushes only; v* tags are handled by publish.yml
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Read-only: this workflow never commits. Dictionary write-back lives in
+# dictionary-sync.yml so PR code (incl. forks) never runs with a write token.
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Compiler CLI:
+  #   python3 tools/compile_bn_dict.py compile <input.combined> <output.dict>
+  BN_COMBINED: assets-src/dictionaries/bn.combined
+  BN_DICT: feature/ime/src/main/assets/dictionaries/bn.dict
+
+jobs:
+  rust:
+    name: Rust unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/borno-engine
+
+      # No [features] are defined in Cargo.toml, so no --features flag.
+      # --locked pins the committed Cargo.lock.
+      - name: cargo test
+        run: cargo test --manifest-path native/borno-engine/Cargo.toml --locked
+
+  android:
+    name: Android unit tests + debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Compile the Bengali dictionary from source before Gradle, so the APK
+      # always contains a fresh bn.dict even if the committed binary is stale
+      # (e.g. on a fork PR, where no write-back is possible).
+      # bn.combined is 12 MB; it is pushed in parts (bn.combined.d/) because
+      # the local GitHub snapshot push cannot carry a file that large.
+      # Reassemble it here; dictionary-sync commits the whole file and
+      # removes the parts, after which this step is a no-op.
+      - name: Assemble bn.combined from parts (if present)
+        run: |
+          if [ -d assets-src/dictionaries/bn.combined.d ]; then
+            cat assets-src/dictionaries/bn.combined.d/part-* > "$BN_COMBINED"
+          fi
+
+      - name: Compile bn.dict from bn.combined
+        run: python3 tools/compile_bn_dict.py compile "$BN_COMBINED" "$BN_DICT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: "17"
+          cache: gradle
+
+      # assembleDebug needs the native engine: feature/ime's buildRustCore
+      # task runs cargo-ndk for arm64-v8a, armeabi-v7a and x86_64, hooked
+      # into merge<Variant>JniLibFolders.
+      - name: Set up Rust toolchain (Android targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/borno-engine
+          key: android
+
+      - name: Cache cargo-ndk
+        uses: actions/cache@v4
+        id: cache-cargo-ndk
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: ${{ runner.os }}-cargo-ndk-v1
+
+      - name: Install cargo-ndk
+        if: steps.cache-cargo-ndk.outputs.cache-hit != 'true'
+        run: cargo install cargo-ndk --locked
+
+      # compileSdk = 36 (all modules); ndkVersion pinned to 26.2.11394342
+      # in app and feature/ime. Mirrors publish.yml, plus the SDK platform
+      # explicitly so the job does not depend on runner preinstalls.
+      - name: Install Android SDK platform 36 and NDK 26.2.11394342
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-36" "ndk;26.2.11394342"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.2.11394342" >> "$GITHUB_ENV"
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      # testDebugUnitTest runs the JVM unit tests of every module
+      # (app, core:common/data/theme, feature:ime/themedesigner).
+      # Debug builds need no signing secrets: AGP signs with the
+      # auto-generated debug key.
+      - name: Gradle unit tests and debug APK
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m"
+        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace
+
+      # Guard: feature/ime's compileDictionaries Gradle task re-runs the Rust
+      # compile_dict binary over assets-src/dictionaries/*.combined during
+      # mergeDebugAssets, which can overwrite the Python-generated bn.dict.
+      # Fail loudly if the dict that went into the APK differs from the
+      # Python compiler's output (i.e. from what dictionary-sync commits).
+      # If this fires, either make the two compilers byte-identical or patch
+      # compileDictionaries to skip bn / call the Python compiler.
+      - name: Verify bn.dict in APK matches Python compiler output
+        run: |
+          python3 tools/compile_bn_dict.py compile "$BN_COMBINED" "$RUNNER_TEMP/bn.dict.expected"
+          if ! cmp -s "$RUNNER_TEMP/bn.dict.expected" "$BN_DICT"; then
+            echo "::error::$BN_DICT was overwritten during the Gradle build and differs from tools/compile_bn_dict.py output."
+            exit 1
+          fi
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kiebord-debug-apk-${{ github.sha }}
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
