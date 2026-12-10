@@ -692,26 +692,26 @@ mod tests {
             assert_eq!(items, expected_words, "Next word prediction mismatch for '{}'", prev_word);
         };
 
-        // 1. আমাদের -> এই, আগ্রহের, দেশে
-        assert_bn_prediction("আমাদের", &["এই", "আগ্রহের", "দেশে"]);
+        // 1. আমাদের -> সাথে, কাছে, জন্য
+        assert_bn_prediction("আমাদের", &["সাথে", "কাছে", "জন্য"]);
 
-        // 2. অনেক -> সময়, বেশি, ব্যবহারকারী
-        assert_bn_prediction("অনেক", &["সময়", "বেশি", "ব্যবহারকারী"]);
+        // 2. অনেক -> বেশি, কিছু, বড়
+        assert_bn_prediction("অনেক", &["বেশি", "কিছু", "বড়"]);
 
-        // 3. অত্যন্ত -> ইতিবাচক, জরুরি, ফজিলতপূর্ণ
-        assert_bn_prediction("অত্যন্ত", &["ইতিবাচক", "জরুরি", "ফজিলতপূর্ণ"]);
+        // 3. অত্যন্ত -> গুরুত্বপূর্ণ, জনপ্রিয়, দুঃখিত
+        assert_bn_prediction("অত্যন্ত", &["গুরুত্বপূর্ণ", "জনপ্রিয়", "দুঃখিত"]);
 
-        // 4. আমি -> এই, একেবারে, এখন
-        assert_bn_prediction("আমি", &["এই", "একেবারে", "এখন"]);
+        // 4. আমি -> তোমাকে, জানি, তোমার
+        assert_bn_prediction("আমি", &["তোমাকে", "জানি", "তোমার"]);
 
-        // 5. তুমি -> কি, অনেক, কখন
-        assert_bn_prediction("তুমি", &["কি", "অনেক", "কখন"]);
+        // 5. তুমি -> কি, আমাকে, আমার
+        assert_bn_prediction("তুমি", &["কি", "আমাকে", "আমার"]);
 
-        // 6. তিনি -> বলেন, নিজেই, বললেন
-        assert_bn_prediction("তিনি", &["বলেন", "নিজেই", "বললেন"]);
+        // 6. তিনি -> তার, তাঁর, একটি
+        assert_bn_prediction("তিনি", &["তার", "তাঁর", "একটি"]);
 
-        // 7. ভালো -> আছি, কাজের, খারাপ
-        assert_bn_prediction("ভালো", &["আছি", "কাজের", "খারাপ"]);
+        // 7. ভালো -> করে, হবে, লাগছে
+        assert_bn_prediction("ভালো", &["করে", "হবে", "লাগছে"]);
     }
 
 
@@ -953,8 +953,8 @@ fn test_iphone_casing() {
 
         let bn_meta_str = get_dictionary_metadata("bn");
         assert!(bn_meta_str.contains("name=Kiebord Bangla Word Dictionary;"), "bn meta: {}", bn_meta_str);
-        assert!(bn_meta_str.contains("author=Jayed Ahsan Saad;"), "bn meta: {}", bn_meta_str);
-        assert!(bn_meta_str.contains("license=Only for Kiebord;"), "bn meta: {}", bn_meta_str);
+        assert!(bn_meta_str.contains("author=Kiebord contributors;"), "bn meta: {}", bn_meta_str);
+        assert!(bn_meta_str.contains("license=CC BY-SA 4.0;"), "bn meta: {}", bn_meta_str);
 
         let en_meta_str = get_dictionary_metadata("en");
         assert!(en_meta_str.contains("name=Kiebord English Word Dictionary;"), "en meta: {}", en_meta_str);
