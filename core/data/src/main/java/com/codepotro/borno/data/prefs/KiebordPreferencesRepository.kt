@@ -77,6 +77,8 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val PHONETIC_AUTO_CORRECT = booleanPreferencesKey("pref_phonetic_auto_correct")
         val BENGALI_SMART_PHONETIC = booleanPreferencesKey("pref_bengali_smart_phonetic")
         val BENGALI_SHOW_RAW_INPUT_CANDIDATE = booleanPreferencesKey("pref_bengali_show_raw_input_candidate")
+        val PHONETIC_ENGLISH_OUTPUT = booleanPreferencesKey("pref_phonetic_english_output")
+        val SHOW_SCRIPT_TOGGLE_KEY = booleanPreferencesKey("pref_show_script_toggle_key")
         val BORNO_REMEMBER_SUGGESTION_CHOICE = booleanPreferencesKey("pref_borno_remember_suggestion_choice")
         val LEARNED_WORDS_ENABLED = booleanPreferencesKey("pref_learned_words_enabled")
         val GESTURE_TYPING_ENABLED = booleanPreferencesKey("pref_gesture_typing_enabled")
@@ -198,6 +200,8 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 phoneticAutoCorrect = prefs[PreferencesKeys.PHONETIC_AUTO_CORRECT] ?: true,
                 bengaliSmartPhonetic = prefs[PreferencesKeys.BENGALI_SMART_PHONETIC] ?: true,
                 bengaliShowRawInputCandidate = prefs[PreferencesKeys.BENGALI_SHOW_RAW_INPUT_CANDIDATE] ?: true,
+                phoneticEnglishOutput = prefs[PreferencesKeys.PHONETIC_ENGLISH_OUTPUT] ?: false,
+                showScriptToggleKey = prefs[PreferencesKeys.SHOW_SCRIPT_TOGGLE_KEY] ?: true,
                 bornoRememberSuggestionChoice = prefs[PreferencesKeys.BORNO_REMEMBER_SUGGESTION_CHOICE] ?: false,
                 learnedWordsEnabled = prefs[PreferencesKeys.LEARNED_WORDS_ENABLED] ?: true,
                 gestureTypingEnabled = prefs[PreferencesKeys.GESTURE_TYPING_ENABLED] ?: true,
@@ -569,6 +573,14 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
 
     suspend fun updateBengaliShowRawInputCandidate(enabled: Boolean) {
         context.kiebordDataStore.edit { it[PreferencesKeys.BENGALI_SHOW_RAW_INPUT_CANDIDATE] = enabled }
+    }
+
+    suspend fun updatePhoneticEnglishOutput(enabled: Boolean) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.PHONETIC_ENGLISH_OUTPUT] = enabled }
+    }
+
+    suspend fun updateShowScriptToggleKey(enabled: Boolean) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.SHOW_SCRIPT_TOGGLE_KEY] = enabled }
     }
 
     suspend fun updateBornoRememberSuggestionChoice(enabled: Boolean) {

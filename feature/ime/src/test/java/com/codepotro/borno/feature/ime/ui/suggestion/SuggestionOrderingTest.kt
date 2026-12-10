@@ -51,6 +51,65 @@ class SuggestionOrderingTest {
     }
 
     @Test
+    fun rawRomanFormPinnedSecondInBanglaMode() {
+        // Desh-style strip: দেখি | dekhi | dictionary completions...
+        val candidates = listOf(
+            cand("দেখি", primary = true),
+            cand("dekhi"),
+            cand("learned1"),
+            cand("দেখিনি"),
+            cand("দেখে")
+        )
+        val ordered = SuggestionOrdering.orderComposingCandidates(
+            candidates = candidates,
+            primaryText = "দেখি",
+            dictTexts = listOf("দেখিনি", "দেখে"),
+            demotePrimary = false,
+            secondText = "dekhi"
+        )
+        assertEquals(listOf("দেখি", "dekhi", "দেখিনি"), ordered.take(3).map { it.text })
+        assertTrue(ordered[0].isPrimary)
+        assertEquals(candidates.size, ordered.size)
+    }
+
+    @Test
+    fun mixedScriptEnglishModeTypedWordFirstBanglaSecond() {
+        val candidates = listOf(
+            cand("meetings"),
+            cand("meeting"),
+            cand("meet")
+        )
+        val ordered = SuggestionOrdering.orderMixedScriptCandidates(
+            candidates = candidates,
+            typedText = "meeting",
+            otherScriptText = "মিটিং"
+        )
+        assertEquals(listOf("meeting", "মিটিং", "meetings", "meet"), ordered.map { it.text })
+        assertTrue(ordered[0].isPrimary)
+        assertTrue(ordered.drop(1).none { it.isPrimary })
+    }
+
+    @Test
+    fun mixedScriptAddsTypedWordWhenMissingFromCandidates() {
+        val ordered = SuggestionOrdering.orderMixedScriptCandidates(
+            candidates = listOf(cand("office"), cand("officer")),
+            typedText = "ofis",
+            otherScriptText = "অফিস"
+        )
+        assertEquals(listOf("ofis", "অফিস", "office", "officer"), ordered.map { it.text })
+    }
+
+    @Test
+    fun noNextWordPredictionsInEmptyField() {
+        // Opening the keyboard on an empty field: strip stays empty.
+        assertTrue(!SuggestionOrdering.shouldShowNextWordPredictions(""))
+        assertTrue(!SuggestionOrdering.shouldShowNextWordPredictions("   "))
+        // After typed text, next-word predictions still show.
+        assertTrue(SuggestionOrdering.shouldShowNextWordPredictions("আমি "))
+        assertTrue(SuggestionOrdering.shouldShowNextWordPredictions("hello "))
+    }
+
+    @Test
     fun noDictMatchesLeavesOrderUntouched() {
         val candidates = listOf(cand("আম", primary = true), cand("learned1"))
         val ordered = SuggestionOrdering.orderComposingCandidates(

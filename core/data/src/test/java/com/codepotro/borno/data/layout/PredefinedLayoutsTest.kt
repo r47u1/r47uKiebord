@@ -135,11 +135,14 @@ class PredefinedLayoutsTest {
         assertEquals("bn_borno", layout.id)
         assertEquals(4, layout.rows.size)
 
-        // Bottom row: ?১২৩ | globe | space | , | enter
+        // Bottom row: ?১২৩ | অ | space | , | enter
         // One punctuation key only: comma right of the spacebar, no danda
-        // main key and no comma key left of the spacebar.
+        // main key and no comma key left of the spacebar. No globe key:
+        // the অ key is the Desh-style script toggle (Bangla/English
+        // output), and its long-press opens the layout picker instead.
         val bottom = layout.rows[3].keys
         assertEquals(5, bottom.size)
+        assertTrue(bottom.none { it.type == KeyType.SWITCH_LANGUAGE })
         assertTrue(bottom.none { it.label == "।" })
         assertEquals(1, bottom.count { it.label == "," })
         // The removed key's width goes to the spacebar, keeping the row
@@ -151,15 +154,17 @@ class PredefinedLayoutsTest {
         assertEquals(1.5f, bottom[0].widthWeight, 0.01f)
         assertTrue(bottom[0].slidingInput)
 
-        assertEquals(KeyType.SWITCH_LANGUAGE, bottom[1].type)
-        assertEquals("globe", bottom[1].icon)
+        assertEquals("অ", bottom[1].label)
+        assertEquals("script_toggle", bottom[1].icon)
+        assertEquals(KeyType.CHARACTER, bottom[1].type)
         assertEquals(1.0f, bottom[1].widthWeight, 0.01f)
-        // Globe long-press is the language picker, so it carries no moreKeys.
+        // Long-press অ is the language picker, so it carries no moreKeys.
         assertTrue(bottom[1].moreKeys.isEmpty())
 
         assertEquals(" ", bottom[2].label)
         assertEquals(KeyType.SPACE, bottom[2].type)
         assertEquals("space", bottom[2].icon)
+        // Globe key's width went to the spacebar.
         assertEquals(5.0f, bottom[2].widthWeight, 0.01f)
 
         assertEquals(",", bottom[3].label)

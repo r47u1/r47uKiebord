@@ -65,6 +65,10 @@ data class KiebordPreferences(
     val phoneticAutoCorrect: Boolean = true,
     val bengaliSmartPhonetic: Boolean = true,
     val bengaliShowRawInputCandidate: Boolean = true,
+    // অ script toggle on Borno Phonetic: false = Bangla output (default),
+    // true = typed letters stay English. Persisted across sessions.
+    val phoneticEnglishOutput: Boolean = false,
+    val showScriptToggleKey: Boolean = true,
     val bornoRememberSuggestionChoice: Boolean = false,
     val learnedWordsEnabled: Boolean = true,
     val gestureTypingEnabled: Boolean = true,

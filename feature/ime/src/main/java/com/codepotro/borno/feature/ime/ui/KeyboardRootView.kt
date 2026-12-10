@@ -170,16 +170,9 @@ fun resolveEffectiveKey(
 ): KeyDef {
     return when {
         key.type == KeyType.SPACE && key.label.isBlank() -> {
-            if (displayLayout.id == PredefinedLayouts.NumberPadPassword.id || key.label.isEmpty()) {
-                if (key.label.isEmpty()) key else key.copy(label = "", commitText = key.commitText ?: " ")
-            } else {
-                val spaceLabel = if (displayLayout.isSymbolsLayout()) {
-                    "Space"
-                } else {
-                    displayLayout.displayName ?: PredefinedLayouts.displayName(displayLayout.id)
-                }
-                key.copy(label = spaceLabel)
-            }
+            // Blank spacebar: no layout-name label (e.g. "বর্ণ ফোনেটিক")
+            // on any layout, symbols pages included.
+            key.copy(label = "", commitText = key.commitText ?: " ")
         }
         key.type == KeyType.SWITCH_LANGUAGE && showEmojiKey -> key.copy(type = KeyType.EMOJI, icon = "emoji")
         isEmailField && isBottomRow && key.label == "," && !displayLayout.isSymbolsLayout() -> {
@@ -248,6 +241,8 @@ fun KeyboardRootView(
     defaultShowKeyPopups: Boolean = true,
     onKeyPopupsToggle: ((Boolean) -> Unit)? = null,
     showGlobeKey: Boolean = true,
+    phoneticEnglishMode: Boolean = false,
+    showScriptToggleKey: Boolean = true,
     showEmojiKey: Boolean = false,
     defaultShowEmojiRow: Boolean = false,
     recentEmojis: List<String> = emptyList(),
@@ -842,7 +837,7 @@ fun KeyboardRootView(
     val isMoreSymbolsLayout = displayLayout.isMoreSymbolsLayout()
     val baseAlphaLayout = if (isSymbolLayout) (if (isSlidingSymbolMode) layout else primaryAlphaLayout) else displayLayout
 
-    val keyboardRows: List<KeyRow> = remember(displayLayout, baseAlphaLayout, showNumberRow, extraRowOverrides, isShiftActive, isBornoEasyKarMode, bornoEasyTypedCluster, showGlobeKey) {
+    val keyboardRows: List<KeyRow> = remember(displayLayout, baseAlphaLayout, showNumberRow, extraRowOverrides, isShiftActive, isBornoEasyKarMode, bornoEasyTypedCluster, showGlobeKey, showScriptToggleKey, phoneticEnglishMode) {
         val numberRow: List<KeyRow> = if (showNumberRow && !isNumberLayout && !isMoreSymbolsLayout) {
             val baseRow = displayLayout.numberRow
                 ?: (if (isSymbolLayout) baseAlphaLayout.numberRow else null)
@@ -871,13 +866,19 @@ fun KeyboardRootView(
             displayLayout.rows
         }
         val allRows = numberRow + extraRowsToRender + coreRowsToRender
-        if (!showGlobeKey) {
+        val visibleRows = if (!showGlobeKey || !showScriptToggleKey) {
+            // Hidden bottom-row keys (globe / অ script toggle) give their
+            // width to the spacebar so the row total stays consistent.
+            val isHiddenKey = { key: KeyDef ->
+                (!showGlobeKey && key.type == KeyType.SWITCH_LANGUAGE) ||
+                    (!showScriptToggleKey && key.icon == "script_toggle")
+            }
             allRows.map { row ->
-                if (row.keys.any { it.type == KeyType.SWITCH_LANGUAGE }) {
-                    val removedWeight = row.keys.filter { it.type == KeyType.SWITCH_LANGUAGE }.sumOf { it.widthWeight.toDouble() }.toFloat()
+                if (row.keys.any(isHiddenKey)) {
+                    val removedWeight = row.keys.filter(isHiddenKey).sumOf { it.widthWeight.toDouble() }.toFloat()
                     val hasSpace = row.keys.any { it.type == KeyType.SPACE }
                     row.copy(
-                        keys = row.keys.filter { it.type != KeyType.SWITCH_LANGUAGE }.map { key ->
+                        keys = row.keys.filter { !isHiddenKey(it) }.map { key ->
                             if (hasSpace && key.type == KeyType.SPACE) {
                                 key.copy(widthWeight = key.widthWeight + removedWeight)
                             } else {
@@ -891,6 +892,17 @@ fun KeyboardRootView(
             }
         } else {
             allRows
+        }
+        // Digits follow the অ toggle: in English mode the ?১২৩ key, the
+        // number row and the symbols-page digits show and commit 1,2,3
+        // instead of ১,২,৩ (long-press digit alternatives included).
+        if (phoneticEnglishMode &&
+            (displayLayout.id == KiebordPreferences.LAYOUT_BN_BORNO ||
+                baseAlphaLayout.id == KiebordPreferences.LAYOUT_BN_BORNO)
+        ) {
+            visibleRows.map { row -> row.copy(keys = row.keys.map { it.withEnglishDigits() }) }
+        } else {
+            visibleRows
         }
     }
 
@@ -2247,13 +2259,18 @@ fun KeyboardRootView(
                                 longPressDelayMs = longPressDelayMs,
                                 longPressPrimaryShortcutsEnabled = longPressPrimaryShortcutsEnabled,
                                 longPressPrimaryShortcutsSecondary = longPressPrimaryShortcutsSecondary,
+                                phoneticEnglishMode = phoneticEnglishMode,
                                 modifier = Modifier
                                     .weight(effectiveKey.widthWeight)
                                     .fillMaxHeight(),
                                 onKeyPress = handleKeyPress,
                                 onKeyTap = handleKeyTapUnified,
                                 onKeyLongPress = { keyDef ->
-                                    if (keyDef.type == KeyType.SWITCH_LANGUAGE || keyDef.type == KeyType.EMOJI) {
+                                    if (keyDef.type == KeyType.SWITCH_LANGUAGE || keyDef.type == KeyType.EMOJI ||
+                                        keyDef.icon == "script_toggle"
+                                    ) {
+                                        // Long-press অ (Borno Phonetic has no globe
+                                        // key) opens the layout/language picker.
                                         isLanguagePickerOpen = true
                                         performHaptic(HapticFeedbackType.LongPress)
                                     } else {
@@ -3037,14 +3054,17 @@ fun KeyboardRootView(
             )
         }
 
-        // 6. Language Selection Modal Dialog (Long-press on globe key)
+        // 6. Language Selection Modal Dialog (long-press on globe key, or
+        // on the অ script toggle where there is no globe key)
         if (isLanguagePickerOpen) {
             val globeKeyCoords = run {
                 for (r in keyboardRows.indices) {
                     val row = keyboardRows[r]
                     for (c in row.keys.indices) {
                         val k = row.keys[c]
-                        if (k.type == KeyType.SWITCH_LANGUAGE || k.type == KeyType.EMOJI) {
+                        if (k.type == KeyType.SWITCH_LANGUAGE || k.type == KeyType.EMOJI ||
+                            k.icon == "script_toggle"
+                        ) {
                             return@run cellCoordinatesMap.get((r shl 16) or (c and 0xFFFF))
                         }
                     }

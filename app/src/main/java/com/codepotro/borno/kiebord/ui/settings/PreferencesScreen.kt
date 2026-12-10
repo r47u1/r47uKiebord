@@ -235,7 +235,7 @@ fun PreferencesScreen(
 
             SettingsToggleItem(
                 title = "Show Globe Key",
-                subtitle = "Show language switch key beside Space bar",
+                subtitle = "Show language switch key beside Space bar (Borno Phonetic uses the অ toggle instead)",
                 checked = preferences.showGlobeKey,
                 position = GroupPosition.MIDDLE,
                 onCheckedChange = onUpdateShowGlobeKey
