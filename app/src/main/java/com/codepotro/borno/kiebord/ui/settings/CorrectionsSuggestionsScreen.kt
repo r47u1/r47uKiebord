@@ -53,6 +53,7 @@ fun CorrectionsSuggestionsScreen(
     onUpdatePhoneticAutoCorrect: (Boolean) -> Unit = {},
     onUpdateBengaliSmartPhonetic: (Boolean) -> Unit,
     onUpdateBengaliShowRawInputCandidate: (Boolean) -> Unit = {},
+    onUpdateShowScriptToggleKey: (Boolean) -> Unit = {},
     onUpdateBornoRememberSuggestionChoice: (Boolean) -> Unit = {},
     onUpdateLearnedWordsEnabled: (Boolean) -> Unit = {},
     onDeleteLearnedWords: () -> Unit = {},
@@ -230,10 +231,18 @@ fun CorrectionsSuggestionsScreen(
 
             SettingsToggleItem(
                 title = "Show English Input Candidate",
-                subtitle = "Display raw typed English word as first candidate in Borno Phonetic layout",
+                subtitle = "Display raw typed English word as second candidate in Borno Phonetic layout (দেখি | dekhi)",
                 checked = preferences.bengaliShowRawInputCandidate,
                 position = GroupPosition.MIDDLE,
                 onCheckedChange = onUpdateBengaliShowRawInputCandidate
+            )
+
+            SettingsToggleItem(
+                title = "Show অ Script Toggle Key",
+                subtitle = "Tap অ beside the spacebar to switch between Bangla and English output without changing layout",
+                checked = preferences.showScriptToggleKey,
+                position = GroupPosition.MIDDLE,
+                onCheckedChange = onUpdateShowScriptToggleKey
             )
 
             SettingsToggleItem(

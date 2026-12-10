@@ -739,6 +739,9 @@ fun KiebordSettingsApp(
                             onUpdateBengaliShowRawInputCandidate = { enabled ->
                                 scope.launch { preferencesRepo.updateBengaliShowRawInputCandidate(enabled) }
                             },
+                            onUpdateShowScriptToggleKey = { enabled ->
+                                scope.launch { preferencesRepo.updateShowScriptToggleKey(enabled) }
+                            },
                             onUpdateBornoRememberSuggestionChoice = { enabled ->
                                 scope.launch { preferencesRepo.updateBornoRememberSuggestionChoice(enabled) }
                             },
