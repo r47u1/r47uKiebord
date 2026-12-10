@@ -1,6 +1,3 @@
-import org.gradle.internal.logging.events.LogEvent
-import org.gradle.internal.logging.events.OutputEventListener
-
 plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
@@ -12,14 +9,26 @@ plugins {
 // TEMP CI DIAGNOSTIC (remove before merge): surface compiler errors as
 // GitHub annotations, since job logs are not visible to the connector.
 val captured = mutableListOf<String>()
-logging.addOutputEventListener(OutputEventListener { event ->
-    if (event is LogEvent) {
-        val m = event.message ?: ""
-        if (m.contains("e: ") || m.contains("error:", ignoreCase = true) || m.contains("Unresolved reference")) {
-            synchronized(captured) { if (captured.size < 40) captured.add(m) }
+try {
+    val addMethod = logging.javaClass.methods.firstOrNull { it.name == "addOutputEventListener" }
+    if (addMethod != null) {
+        val iface = addMethod.parameterTypes[0]
+        val proxy = java.lang.reflect.Proxy.newProxyInstance(
+            iface.classLoader, arrayOf(iface)
+        ) { _, method, args ->
+            if (method.name == "onOutput" && args != null && args.isNotEmpty()) {
+                try {
+                    val msg = args[0].javaClass.getMethod("getMessage").invoke(args[0]) as? String
+                    if (msg != null && (msg.contains("e: ") || msg.contains("error:", ignoreCase = true))) {
+                        synchronized(captured) { if (captured.size < 40) captured.add(msg) }
+                    }
+                } catch (_: Exception) { }
+            }
+            null
         }
+        addMethod.invoke(logging, proxy)
     }
-})
+} catch (_: Exception) { }
 gradle.buildFinished {
     if (failure != null) {
         synchronized(captured) {
