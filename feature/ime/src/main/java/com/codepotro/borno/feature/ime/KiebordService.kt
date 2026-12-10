@@ -293,6 +293,12 @@ class KiebordService : InputMethodService() {
     private var primaryAlphaLayout by mutableStateOf(PredefinedLayouts.EnglishQwerty)
     private var activeLayout by mutableStateOf(PredefinedLayouts.EnglishQwerty)
     private var shiftState by mutableStateOf(ShiftState.UNSHIFTED)
+    // অ script toggle (Borno Phonetic): false = Bangla transliteration
+    // output, true = typed letters stay English. Persisted via preferences.
+    private var phoneticEnglishMode by mutableStateOf(false)
+
+    private fun isPhoneticEnglishMode(): Boolean =
+        phoneticEnglishMode && activeLayout.id == KiebordPreferences.LAYOUT_BN_BORNO
     private var lastShiftTapTime: Long = 0L
     private var isSymbolsMode by mutableStateOf(false)
     private var returnNumberLayout: KeyboardLayoutDef? = null
@@ -527,6 +533,7 @@ class KiebordService : InputMethodService() {
         serviceScope.launch {
             preferencesRepo.preferencesFlow.collect { prefs ->
                 preferencesState = prefs
+                phoneticEnglishMode = prefs.phoneticEnglishOutput
                 if (!prefs.undoDeletionEnabled) {
                     clearDeletionUndoHistory()
                 }
@@ -897,6 +904,8 @@ class KiebordService : InputMethodService() {
                         serviceScope.launch { preferencesRepo.updateShowKeyPopups(enabled) }
                     },
                     showGlobeKey = preferencesState.showGlobeKey,
+                    phoneticEnglishMode = phoneticEnglishMode,
+                    showScriptToggleKey = preferencesState.showScriptToggleKey,
                     showEmojiKey = preferencesState.showEmojiKey,
                     defaultShowEmojiRow = preferencesState.showEmojiRow,
                     recentEmojis = preferencesState.recentEmojis,
@@ -1988,6 +1997,16 @@ class KiebordService : InputMethodService() {
         if (::voiceInputManager.isInitialized && voiceInputManager.isListening) {
             voiceInputManager.stop()
         }
+        if (key.icon == "script_toggle") {
+            // অ toggle: commit the current word in the old script, then flip
+            // output script without changing layout (Desh-style).
+            finishComposing()
+            phoneticEnglishMode = !phoneticEnglishMode
+            val english = phoneticEnglishMode
+            serviceScope.launch { preferencesRepo.updatePhoneticEnglishOutput(english) }
+            updateSuggestions()
+            return
+        }
         val ic = currentInputConnection ?: return
 
         if (key.type != KeyType.DELETE) {
@@ -2047,7 +2066,7 @@ class KiebordService : InputMethodService() {
                 }
 
                 when {
-                    isTransliterationLayout() -> {
+                    isTransliterationLayout() && !isPhoneticEnglishMode() -> {
                         if (isTransliterableChar(text) || isBengaliOrModifier(text) || isExtraCompositionChar(text)) {
                             val translitMgr = getTransliterationManager()
                             ic.beginBatchEdit()
@@ -2080,7 +2099,7 @@ class KiebordService : InputMethodService() {
                         }
                     }
                     // English and other alphabetic / extension layouts
-                    !isBanglaLayout() && !PredefinedLayouts.isNumberLayout(activeLayout.id) && !activeLayout.isSymbolsLayout() -> {
+                    isPhoneticEnglishMode() || (!isBanglaLayout() && !PredefinedLayouts.isNumberLayout(activeLayout.id) && !activeLayout.isSymbolsLayout()) -> {
                         if (InputModeResolver.isDirectCommit(editorInfo)) {
                             finishComposing()
                             commitCharacterWithPunctuationHandling(ic, text)
@@ -4435,6 +4454,7 @@ class KiebordService : InputMethodService() {
     }
 
     private fun getGestureLanguage(layout: com.codepotro.borno.common.model.KeyboardLayoutDef = activeLayout): String {
+        if (isPhoneticEnglishMode()) return "en"
         val gestureModel = layout.gestureMode?.trim()?.lowercase()?.takeIf {
             it.isNotEmpty() && it != "qwerty" && it != "spatial" && it != "direct"
         }
@@ -4465,6 +4485,7 @@ class KiebordService : InputMethodService() {
 
     private fun resolveSuggestionConfig(layout: com.codepotro.borno.common.model.KeyboardLayoutDef): LanguageSuggestionConfig {
         val lang = when {
+            isPhoneticEnglishMode() && layout.id == KiebordPreferences.LAYOUT_BN_BORNO -> "en"
             isBanglaLayout(layout) -> "bn"
             layout.language.isNotEmpty() -> layout.language.lowercase()
             layout.id.startsWith("bn") -> "bn"
@@ -4497,6 +4518,8 @@ class KiebordService : InputMethodService() {
 
     private fun filterCandidatesForLayout(candidates: List<SuggestionCandidate>): List<SuggestionCandidate> {
         if (candidates.isEmpty()) return emptyList()
+        // Mixed typing: English completions and the Bangla form coexist.
+        if (isPhoneticEnglishMode()) return candidates
         val isBangla = isBanglaLayout()
         val isEnglish = isEnglishLayout()
         return candidates.filter { cand ->
@@ -4546,7 +4569,7 @@ class KiebordService : InputMethodService() {
             val lang = getGestureLanguage(activeLayout)
             val learnedWords = if (preferencesState.learnedWordsEnabled) {
                 val all = userDictionaryRepo.getLearnedGestureWords(20)
-                if (isBanglaLayout()) {
+                if (isBanglaLayout() && !isPhoneticEnglishMode()) {
                     all.filter { !containsLatinText(it) }
                 } else {
                     all.filter { !containsBengaliText(it) }
@@ -4663,7 +4686,7 @@ class KiebordService : InputMethodService() {
             return
         }
 
-        if (isTransliterationLayout()) {
+        if (isTransliterationLayout() && !isPhoneticEnglishMode()) {
             rawNextWordPredictions = emptyList()
             nextWordManualShiftActive = false
             val translitMgr = getTransliterationManager()
@@ -4816,7 +4839,8 @@ class KiebordService : InputMethodService() {
                     candidates = list,
                     primaryText = primaryWord,
                     dictTexts = dictMatches,
-                    demotePrimary = demotePrimary
+                    demotePrimary = demotePrimary,
+                    secondText = if (preferencesState.bengaliShowRawInputCandidate) raw else null
                 ).toMutableList()
 
                 insertEmojiSuggestions(ordered, raw)
@@ -4909,7 +4933,16 @@ class KiebordService : InputMethodService() {
                 insertEmojiSuggestions(candidateList, prefix)
             }
 
-            activeSuggestions = filterAndMarkCandidates(candidateList)
+            val finalCandidates = if (isPhoneticEnglishMode()) {
+                val banglaForm = if (NativeEngine.isAvailable()) {
+                    NativeEngine.transliterate(activeLayout.id, prefix)
+                        .takeIf { it.isNotEmpty() && !containsLatinText(it) }
+                } else null
+                SuggestionOrdering.orderMixedScriptCandidates(candidateList, prefix, banglaForm)
+            } else {
+                candidateList
+            }
+            activeSuggestions = filterAndMarkCandidates(finalCandidates)
         } else {
             val ic = currentInputConnection
             val textBefore = ic?.getTextBeforeCursor(2, 0)?.toString() ?: ""
