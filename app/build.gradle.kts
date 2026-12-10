@@ -10,11 +10,11 @@ android {
     ndkVersion = "26.2.11394342"
 
     defaultConfig {
-        applicationId = "com.codepotro.borno.kiebord"
+        applicationId = "com.r47u.r47uboard"
         minSdk = 24
         targetSdk = 36
-        versionCode = 29
-        versionName = "0.3.6"
+        versionCode = 500
+        versionName = "5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -87,3 +87,4 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 }
+
