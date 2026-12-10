@@ -168,8 +168,8 @@ class PredefinedLayoutsTest {
         assertEquals(5.0f, bottom[2].widthWeight, 0.01f)
 
         assertEquals(",", bottom[3].label)
-        assertEquals(KeyType.CHARACTER, bottom[4].type)
-        assertEquals(1.0f, bottom[4].widthWeight, 0.01f)
+        assertEquals(KeyType.CHARACTER, bottom[3].type)
+        assertEquals(1.0f, bottom[3].widthWeight, 0.01f)
         // Danda stays reachable from the comma long-press palette, second
         // after "." (the default item). Settings/one-handed follow the
         // comma key, as in every other layout, appended after the
