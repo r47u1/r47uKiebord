@@ -92,6 +92,13 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
 
         val PINNED_TOOLS = stringPreferencesKey("pref_pinned_tools")
         val DRAWER_TOOLS = stringPreferencesKey("pref_drawer_tools")
+        val TRANSLATE_PROVIDER = stringPreferencesKey("pref_translate_provider")
+        val TRANSLATE_MYMEMORY_EMAIL = stringPreferencesKey("pref_translate_mymemory_email")
+        val TRANSLATE_LIBRE_URL = stringPreferencesKey("pref_translate_libre_url")
+        val TRANSLATE_LIBRE_API_KEY = stringPreferencesKey("pref_translate_libre_api_key")
+        val TRANSLATE_SOURCE_LANG = stringPreferencesKey("pref_translate_source_lang")
+        val TRANSLATE_TARGET_LANG = stringPreferencesKey("pref_translate_target_lang")
+        val TRANSLATE_AUTO = booleanPreferencesKey("pref_translate_auto")
         val VOICE_TYPING_ENABLED = booleanPreferencesKey("pref_voice_typing_enabled")
         val VOICE_TYPING_PROVIDER = stringPreferencesKey("pref_voice_typing_provider")
         val AUTO_DELETE_RECENT_CLIPS = booleanPreferencesKey("pref_auto_delete_recent_clips")
@@ -215,7 +222,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                     val validActionNames = listOf(
                         "EMOJI", "TEXT_EDIT", "NUMBER_PAD", "CLIPBOARD", "SETTINGS", "THEME_TOGGLE", "RESIZER", "FLOATING",
                         "NUMBER_ROW_TOGGLE", "SECONDARY_KEYS_TOGGLE", "KEY_POPUP_TOGGLE", "ONE_HANDED", "TRADITIONAL_MODE",
-                        "UNDO", "REDO", "EMOJI_ROW_TOGGLE", "SHARE_BORNO"
+                        "UNDO", "REDO", "EMOJI_ROW_TOGGLE", "TRANSLATE", "SHARE_BORNO"
                     )
                     prefs[PreferencesKeys.PINNED_TOOLS]?.let { raw ->
                         raw.split(",").filter { it in validActionNames }.distinct()
@@ -223,11 +230,11 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 },
                 drawerTools = run {
                     val defaultPinned = listOf("EMOJI", "TEXT_EDIT", "NUMBER_PAD", "CLIPBOARD", "SETTINGS")
-                    val defaultDrawer = listOf("RESIZER", "FLOATING", "NUMBER_ROW_TOGGLE", "SECONDARY_KEYS_TOGGLE", "KEY_POPUP_TOGGLE", "ONE_HANDED", "THEME_TOGGLE", "TRADITIONAL_MODE", "UNDO", "REDO", "EMOJI_ROW_TOGGLE")
+                    val defaultDrawer = listOf("TRANSLATE", "RESIZER", "FLOATING", "NUMBER_ROW_TOGGLE", "SECONDARY_KEYS_TOGGLE", "KEY_POPUP_TOGGLE", "ONE_HANDED", "THEME_TOGGLE", "TRADITIONAL_MODE", "UNDO", "REDO", "EMOJI_ROW_TOGGLE")
                     val coreActionNames = listOf(
                         "EMOJI", "TEXT_EDIT", "NUMBER_PAD", "CLIPBOARD", "SETTINGS", "THEME_TOGGLE", "RESIZER", "FLOATING",
                         "NUMBER_ROW_TOGGLE", "SECONDARY_KEYS_TOGGLE", "KEY_POPUP_TOGGLE", "ONE_HANDED", "TRADITIONAL_MODE",
-                        "UNDO", "REDO", "EMOJI_ROW_TOGGLE"
+                        "UNDO", "REDO", "EMOJI_ROW_TOGGLE", "TRANSLATE"
                     )
                     val validActionNames = coreActionNames + "SHARE_BORNO"
                     val pinnedList = prefs[PreferencesKeys.PINNED_TOOLS]?.let { raw ->
@@ -238,6 +245,13 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                     (rawDrawer.filter { it !in pinnedSet } +
                         coreActionNames.filter { it !in pinnedSet }).distinct()
                 },
+                translateProvider = prefs[PreferencesKeys.TRANSLATE_PROVIDER] ?: KiebordPreferences.TRANSLATE_PROVIDER_MYMEMORY,
+                translateMyMemoryEmail = prefs[PreferencesKeys.TRANSLATE_MYMEMORY_EMAIL] ?: "",
+                translateLibreUrl = prefs[PreferencesKeys.TRANSLATE_LIBRE_URL] ?: "",
+                translateLibreApiKey = prefs[PreferencesKeys.TRANSLATE_LIBRE_API_KEY] ?: "",
+                translateSourceLang = prefs[PreferencesKeys.TRANSLATE_SOURCE_LANG] ?: "bn",
+                translateTargetLang = prefs[PreferencesKeys.TRANSLATE_TARGET_LANG] ?: "en",
+                translateAuto = prefs[PreferencesKeys.TRANSLATE_AUTO] ?: false,
                 voiceTypingEnabled = prefs[PreferencesKeys.VOICE_TYPING_ENABLED] ?: true,
                 voiceTypingProvider = prefs[PreferencesKeys.VOICE_TYPING_PROVIDER] ?: KiebordPreferences.VOICE_PROVIDER_GOOGLE,
                 autoDeleteRecentClips = prefs[PreferencesKeys.AUTO_DELETE_RECENT_CLIPS] ?: fastCache.getBoolean("auto_delete_recent_clips", false),
@@ -634,7 +648,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val coreActionNames = listOf(
             "EMOJI", "TEXT_EDIT", "NUMBER_PAD", "CLIPBOARD", "SETTINGS", "THEME_TOGGLE", "RESIZER", "FLOATING",
             "NUMBER_ROW_TOGGLE", "SECONDARY_KEYS_TOGGLE", "KEY_POPUP_TOGGLE", "ONE_HANDED", "TRADITIONAL_MODE",
-            "UNDO", "REDO", "EMOJI_ROW_TOGGLE"
+            "UNDO", "REDO", "EMOJI_ROW_TOGGLE", "TRANSLATE"
         )
         val validActionNames = coreActionNames + "SHARE_BORNO"
         val sanitizedPinned = pinned.filter { it in validActionNames }.distinct()
@@ -654,6 +668,33 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
 
     suspend fun updateVoiceTypingProvider(provider: String) {
         context.kiebordDataStore.edit { it[PreferencesKeys.VOICE_TYPING_PROVIDER] = provider }
+    }
+
+    suspend fun updateTranslateProvider(provider: String) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.TRANSLATE_PROVIDER] = provider }
+    }
+
+    suspend fun updateTranslateMyMemoryEmail(email: String) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.TRANSLATE_MYMEMORY_EMAIL] = email.trim() }
+    }
+
+    suspend fun updateTranslateLibreUrl(url: String) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.TRANSLATE_LIBRE_URL] = url.trim() }
+    }
+
+    suspend fun updateTranslateLibreApiKey(apiKey: String) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.TRANSLATE_LIBRE_API_KEY] = apiKey.trim() }
+    }
+
+    suspend fun updateTranslateLanguagePair(sourceLang: String, targetLang: String) {
+        context.kiebordDataStore.edit {
+            it[PreferencesKeys.TRANSLATE_SOURCE_LANG] = sourceLang
+            it[PreferencesKeys.TRANSLATE_TARGET_LANG] = targetLang
+        }
+    }
+
+    suspend fun updateTranslateAuto(enabled: Boolean) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.TRANSLATE_AUTO] = enabled }
     }
 
     suspend fun updateAutoDeleteRecentClips(enabled: Boolean) {

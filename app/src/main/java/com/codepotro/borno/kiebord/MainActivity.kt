@@ -71,6 +71,7 @@ import com.codepotro.borno.kiebord.ui.settings.SettingsMainScreen
 import com.codepotro.borno.kiebord.ui.settings.SettingsScreen
 import com.codepotro.borno.kiebord.ui.settings.SettingsUnifiedTopBar
 import com.codepotro.borno.kiebord.ui.settings.SmartGesturesScreen
+import com.codepotro.borno.kiebord.ui.settings.TranslationSettingsScreen
 import com.codepotro.borno.kiebord.ui.settings.VoiceTypingScreen
 import com.codepotro.borno.feature.ime.clipboard.SandboxedClipboardManager
 import com.codepotro.borno.data.dictionary.BornoSuggestionChoiceRepository
@@ -352,6 +353,7 @@ fun KiebordSettingsApp(
             target == "extensions" || target == "language_extensions" || target == "languages" || pendingLangPackImportUri != null -> SettingsScreen.LanguageExtensions
             target == "backup" || target == "backup_restore" || target == "restore" || pendingClipboardImportUri != null || pendingDictionaryImportUri != null -> SettingsScreen.BackupRestore
             target == "clipboard" -> SettingsScreen.Clipboard
+            target == "translation" || target == "translate" -> SettingsScreen.Translation
             target == "dictionary" || target == "personal_dictionary" -> SettingsScreen.PersonalDictionary
             target == "preferences" -> SettingsScreen.Preferences
             !isSetupFinished -> SettingsScreen.Onboarding
@@ -390,6 +392,12 @@ fun KiebordSettingsApp(
                     if (currentScreen != SettingsScreen.SmartGestures) {
                         backStack = listOf(SettingsScreen.Main)
                         currentScreen = SettingsScreen.SmartGestures
+                    }
+                }
+                "translation", "translate" -> {
+                    if (currentScreen != SettingsScreen.Translation) {
+                        backStack = listOf(SettingsScreen.Main)
+                        currentScreen = SettingsScreen.Translation
                     }
                 }
                 "clipboard" -> {
@@ -815,6 +823,27 @@ fun KiebordSettingsApp(
                             },
                             onUpdateVoiceTypingProvider = { provider ->
                                 scope.launch { preferencesRepo.updateVoiceTypingProvider(provider) }
+                            }
+                        )
+                    }
+
+                    is SettingsScreen.Translation -> {
+                        TranslationSettingsScreen(
+                            preferences = preferences,
+                            onUpdateProvider = { provider ->
+                                scope.launch { preferencesRepo.updateTranslateProvider(provider) }
+                            },
+                            onUpdateMyMemoryEmail = { email ->
+                                scope.launch { preferencesRepo.updateTranslateMyMemoryEmail(email) }
+                            },
+                            onUpdateLibreUrl = { url ->
+                                scope.launch { preferencesRepo.updateTranslateLibreUrl(url) }
+                            },
+                            onUpdateLibreApiKey = { apiKey ->
+                                scope.launch { preferencesRepo.updateTranslateLibreApiKey(apiKey) }
+                            },
+                            onUpdateAutoTranslate = { enabled ->
+                                scope.launch { preferencesRepo.updateTranslateAuto(enabled) }
                             }
                         )
                     }

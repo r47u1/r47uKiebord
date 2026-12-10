@@ -83,6 +83,9 @@ import com.codepotro.borno.feature.ime.action.SymbolModeAutoReturnState
 import com.codepotro.borno.feature.ime.ui.KeyboardRootView
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionCandidate
 import com.codepotro.borno.feature.ime.ui.textedit.TextAction
+import com.codepotro.borno.feature.ime.translate.TranslateCapture
+import com.codepotro.borno.feature.ime.translate.TranslateCaptureKind
+import com.codepotro.borno.feature.ime.translate.TranslationConfig
 import com.codepotro.borno.feature.ime.ui.toolbar.ToolbarAction
 import com.codepotro.borno.feature.ime.voice.VoiceInputManager
 import com.codepotro.borno.feature.ime.voice.VoiceSessionTracker
@@ -795,6 +798,21 @@ class KiebordService : InputMethodService() {
                     },
                     onDismissVoiceTyping = { voiceInputManager.stop() },
                     voiceTypingEnabled = preferencesState.voiceTypingEnabled,
+                    translateConfig = TranslationConfig(
+                        providerId = preferencesState.translateProvider,
+                        myMemoryEmail = preferencesState.translateMyMemoryEmail,
+                        libreTranslateUrl = preferencesState.translateLibreUrl,
+                        libreTranslateApiKey = preferencesState.translateLibreApiKey
+                    ),
+                    translateSourceLang = preferencesState.translateSourceLang,
+                    translateTargetLang = preferencesState.translateTargetLang,
+                    translateAuto = preferencesState.translateAuto,
+                    onTranslatePairChange = { source, target ->
+                        serviceScope.launch { preferencesRepo.updateTranslateLanguagePair(source, target) }
+                    },
+                    onCaptureTranslateSource = ::captureTranslateSource,
+                    onInsertTranslation = ::insertTranslation,
+                    onOpenTranslateSettings = ::openTranslateSettings,
                     onKeyPress = { keyDef ->
                         if (keyDef.type == KeyType.DELETE) {
                             deleteRecomposeJob?.cancel()
@@ -1586,6 +1604,94 @@ class KiebordService : InputMethodService() {
             }
             startActivity(intent)
         } catch (_: Exception) {}
+    }
+
+    fun openTranslateSettings() {
+        try {
+            val intent = Intent(this, getMainActivityClass()).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("navigate_to", "translation")
+            }
+            startActivity(intent)
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Text for the translate panel: the current selection if there is one,
+     * else the text before the cursor (last paragraph-ish chunk, capped).
+     * Composing text is finished first so a half-typed phonetic word is
+     * captured in its committed form. Password/incognito fields are blocked
+     * outright: their text must never be sent to a translation server.
+     */
+    private fun captureTranslateSource(): TranslateCapture {
+        val info = currentEditorInfoState ?: currentInputEditorInfo
+        if (InputModeResolver.isPasswordField(info) || InputModeResolver.isIncognitoMode(info)) {
+            return TranslateCapture(kind = TranslateCaptureKind.BLOCKED)
+        }
+        val ic = currentInputConnection ?: return TranslateCapture()
+        finishComposing()
+        val selected = try { ic.getSelectedText(0)?.toString() } catch (_: Exception) { null }
+        if (!selected.isNullOrEmpty()) {
+            return TranslateCapture(selected, TranslateCaptureKind.SELECTION)
+        }
+        val before = try {
+            ic.getTextBeforeCursor(2000, 0)?.toString()
+        } catch (_: Exception) { null } ?: return TranslateCapture()
+        // Only the current paragraph: translating a whole document by
+        // accident would burn the free quota and surprise the user.
+        val paragraph = before.substringAfterLast('\n').trim()
+        if (paragraph.isEmpty()) return TranslateCapture()
+        return TranslateCapture(paragraph, TranslateCaptureKind.BEFORE_CURSOR)
+    }
+
+    /**
+     * Inserts [text] at the cursor, or replaces the captured original when
+     * [replaceOriginal] is set. Replacement is verified against the live
+     * editor first (selection still equals the capture, or the text before
+     * the cursor still ends with it); if the editor changed underneath the
+     * panel, returns false instead of deleting the wrong text.
+     */
+    private fun insertTranslation(
+        text: String,
+        replaceOriginal: Boolean,
+        capture: TranslateCapture
+    ): Boolean {
+        if (text.isEmpty()) return false
+        val ic = currentInputConnection ?: return false
+        finishComposing()
+        if (replaceOriginal) {
+            when (capture.kind) {
+                TranslateCaptureKind.SELECTION -> {
+                    val selected = try { ic.getSelectedText(0)?.toString() } catch (_: Exception) { null }
+                    if (selected != capture.text) return false
+                    // commitText replaces the current selection.
+                    ic.commitText(text, 1)
+                }
+                TranslateCaptureKind.BEFORE_CURSOR -> {
+                    val before = try {
+                        ic.getTextBeforeCursor(capture.text.length + 8, 0)?.toString()
+                    } catch (_: Exception) { null } ?: return false
+                    // Capture was trimmed; allow trailing whitespace after it.
+                    val trimmedBefore = before.trimEnd()
+                    if (!trimmedBefore.endsWith(capture.text)) return false
+                    val deleteCount = before.length - (trimmedBefore.length - capture.text.length)
+                    if (!ic.deleteSurroundingText(deleteCount, 0)) return false
+                    ic.commitText(text, 1)
+                }
+                else -> return false
+            }
+        } else {
+            // Plain insert must not clobber a selection: collapse it first.
+            val selected = try { ic.getSelectedText(0) } catch (_: Exception) { null }
+            if (!selected.isNullOrEmpty() && lastKnownSelEnd >= 0) {
+                ic.setSelection(lastKnownSelEnd, lastKnownSelEnd)
+            }
+            ic.commitText(text, 1)
+        }
+        lastGestureCommittedWord = ""
+        isGestureAlternativeActive = false
+        updateSuggestions()
+        return true
     }
 
     private fun pasteImageClip(entry: ClipboardEntry) {

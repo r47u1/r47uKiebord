@@ -80,6 +80,7 @@ enum class ToolbarAction {
     REDO,
     NUMBER_PAD,
     EMOJI_ROW_TOGGLE,
+    TRANSLATE,
     SHARE_BORNO
 }
 
@@ -112,6 +113,7 @@ fun ReorderableToolbar(
     isOneHandedActive: Boolean = false,
     isTextEditActive: Boolean = false,
     isClipboardActive: Boolean = false,
+    isTranslateActive: Boolean = false,
     isTraditionalModeActive: Boolean = false,
     isNumberPadActive: Boolean = false,
     isEmojiRowActive: Boolean = false,
@@ -168,6 +170,7 @@ fun ReorderableToolbar(
             ToolbarAction.REDO to ToolbarItem(ToolbarAction.REDO, iconResId = R.drawable.ic_redo, description = "Redo"),
             ToolbarAction.NUMBER_PAD to ToolbarItem(ToolbarAction.NUMBER_PAD, icon = Icons.Outlined.Dialpad, description = "Number Pad"),
             ToolbarAction.EMOJI_ROW_TOGGLE to ToolbarItem(ToolbarAction.EMOJI_ROW_TOGGLE, icon = Icons.Outlined.Mood, description = "Emoji Row"),
+            ToolbarAction.TRANSLATE to ToolbarItem(ToolbarAction.TRANSLATE, icon = Icons.Outlined.Translate, description = "Translate"),
             ToolbarAction.SHARE_BORNO to ToolbarItem(ToolbarAction.SHARE_BORNO, icon = Icons.Outlined.Share, description = "Share Borno")
         )
     }
@@ -218,6 +221,7 @@ fun ReorderableToolbar(
                         ToolbarAction.ONE_HANDED -> isOneHandedActive
                         ToolbarAction.TEXT_EDIT -> isTextEditActive
                         ToolbarAction.CLIPBOARD -> isClipboardActive
+                        ToolbarAction.TRANSLATE -> isTranslateActive
                         ToolbarAction.TRADITIONAL_MODE -> isTraditionalModeActive
                         ToolbarAction.NUMBER_PAD -> isNumberPadActive
                         ToolbarAction.EMOJI_ROW_TOGGLE -> isEmojiRowActive

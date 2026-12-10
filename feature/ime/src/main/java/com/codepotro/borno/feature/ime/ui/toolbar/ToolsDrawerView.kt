@@ -132,6 +132,7 @@ fun ToolsDrawerView(
             ToolbarAction.REDO to DrawerTool(ToolbarAction.REDO, iconResId = R.drawable.ic_redo, label = "Redo"),
             ToolbarAction.NUMBER_PAD to DrawerTool(ToolbarAction.NUMBER_PAD, icon = Icons.Outlined.Dialpad, label = "Number Pad"),
             ToolbarAction.EMOJI_ROW_TOGGLE to DrawerTool(ToolbarAction.EMOJI_ROW_TOGGLE, icon = Icons.Outlined.Mood, label = "Emoji row"),
+            ToolbarAction.TRANSLATE to DrawerTool(ToolbarAction.TRANSLATE, icon = Icons.Outlined.Translate, label = "Translate"),
             ToolbarAction.SHARE_BORNO to DrawerTool(ToolbarAction.SHARE_BORNO, icon = Icons.Outlined.Share, label = "Share Borno")
         )
     }
