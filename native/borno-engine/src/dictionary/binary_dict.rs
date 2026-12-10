@@ -17,6 +17,19 @@ fn pad4(len: usize) -> usize {
     (len + 3) & !3
 }
 
+/// Normalizes decomposed Bengali nukta forms to the precomposed codepoints
+/// used throughout the dictionary: য+় -> য়, ড+় -> ড়, ঢ+় -> ঢ়.
+/// Text typed on other keyboards (or learned from other apps) often arrives
+/// decomposed and would otherwise never match dictionary/prediction lookups.
+pub fn normalize_bengali(text: &str) -> String {
+    if !text.contains('\u{09BC}') {
+        return text.to_string();
+    }
+    text.replace("\u{09AF}\u{09BC}", "\u{09DF}")
+        .replace("\u{09A1}\u{09BC}", "\u{09DC}")
+        .replace("\u{09A2}\u{09BC}", "\u{09DD}")
+}
+
 /// Zero-copy, in-place binary dictionary with compact trie and word-ID bigrams.
 pub struct BinaryDict<'a> {
     bytes: &'a [u8],
@@ -746,8 +759,9 @@ impl<'a> BinaryDict<'a> {
 
     /// Predicts next words based on preceding committed word in O(1) time without heap allocations.
     pub fn predict_next(&self, prev_word: &str, limit: usize) -> Vec<String> {
-        let clean = prev_word.trim().to_lowercase();
-        let head_node = match self.find_node(&clean).or_else(|| self.find_node(prev_word.trim())) {
+        let normalized = normalize_bengali(prev_word.trim());
+        let clean = normalized.to_lowercase();
+        let head_node = match self.find_node(&clean).or_else(|| self.find_node(&normalized)) {
             Some(node) if self.is_word(node) => node,
             _ => return Vec::new(),
         };
@@ -765,6 +779,30 @@ impl<'a> BinaryDict<'a> {
             let follower_node = self.bigram_follower(start + i);
             if let Some(w) = self.word_at(follower_node) {
                 results.push(w);
+            }
+        }
+        results
+    }
+
+    /// All bigram followers of `prev_word` with their bigram frequencies,
+    /// in stored (frequency-descending) order. Empty if unknown/no bigrams.
+    pub fn bigram_followers(&self, prev_word: &str) -> Vec<(String, u8)> {
+        let normalized = normalize_bengali(prev_word.trim());
+        let clean = normalized.to_lowercase();
+        let head_node = match self.find_node(&clean).or_else(|| self.find_node(&normalized)) {
+            Some(node) if self.is_word(node) => node,
+            _ => return Vec::new(),
+        };
+        let head_idx = match self.find_bigram_head(head_node) {
+            Some(idx) => idx,
+            None => return Vec::new(),
+        };
+        let start = self.bigram_run_start(head_idx);
+        let end = self.bigram_run_end(head_idx);
+        let mut results = Vec::with_capacity(end - start);
+        for i in start..end {
+            if let Some(w) = self.word_at(self.bigram_follower(i)) {
+                results.push((w, self.bigram_freq(i)));
             }
         }
         results
@@ -928,7 +966,7 @@ impl<'a> BinaryDict<'a> {
                         }
                         - (state.cost * 80.0)
                         - if is_first_mismatch { 75.0 } else { 0.0 }
-                        - (0.001 * extra_len);
+                        - (1.2 * extra_len);
 
                     let entry = candidates.entry(word_str).or_insert((f32::NEG_INFINITY, 0));
                     if score > entry.0 {
@@ -950,7 +988,7 @@ impl<'a> BinaryDict<'a> {
                             let child_mf = self.max_subtree_freq(child_node) as f32;
                             let child_cost = state.cost;
                             let extra = (next_len as f32 - typed.len() as f32).max(0.0);
-                            let child_bound = child_mf - (child_cost * 80.0) - (0.001 * extra);
+                            let child_bound = child_mf - (child_cost * 80.0) - (1.2 * extra);
                             heap.push(State {
                                 node: child_node,
                                 typed_pos: state.typed_pos,
@@ -988,7 +1026,7 @@ impl<'a> BinaryDict<'a> {
                         let bound = child_mf
                             + if is_exact { 50.0 } else { 0.0 }
                             - (state.cost * 80.0)
-                            - (0.001 * extra);
+                            - (1.2 * extra);
                         heap.push(State {
                             node: child_node,
                             typed_pos: state.typed_pos + 1,
@@ -1016,7 +1054,7 @@ impl<'a> BinaryDict<'a> {
                                     let bound = child_mf
                                         + if is_exact { 48.0 } else { 0.0 }
                                         - (child_cost * 80.0)
-                                        - (0.001 * extra);
+                                        - (1.2 * extra);
                                     heap.push(State {
                                         node: child_node,
                                         typed_pos: state.typed_pos + 1,
@@ -1220,7 +1258,13 @@ impl<'a> BinaryDict<'a> {
         }
 
         let mut ranked: Vec<(String, f32, u8)> = candidates.into_iter().map(|(w, (s, f))| (w, s, f)).collect();
-        ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal).then_with(|| b.2.cmp(&a.2)));
+        ranked.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(Ordering::Equal)
+                .then_with(|| b.2.cmp(&a.2))
+                .then_with(|| a.0.chars().count().cmp(&b.0.chars().count()))
+                .then_with(|| a.0.cmp(&b.0))
+        });
 
         let mut final_suggestions = Vec::new();
         for (word, _, _) in ranked.into_iter().take(limit) {
@@ -1241,7 +1285,6 @@ impl<'a> BinaryDict<'a> {
         final_suggestions
     }
 
-    #[allow(dead_code)]
     pub fn top_idle_words(&self, limit: usize) -> Vec<String> {
         let mut heap: BinaryHeap<(u8, u32, Vec<u16>)> = BinaryHeap::new();
         heap.push((self.max_subtree_freq(0), 0, Vec::new()));
@@ -1261,7 +1304,7 @@ impl<'a> BinaryDict<'a> {
                 if seen.insert(w.clone()) {
                     let freq = self.freq(node);
                     best_words.push((freq, w));
-                    best_words.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.len().cmp(&b.1.len())));
+                    best_words.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.chars().count().cmp(&b.1.chars().count())).then_with(|| a.1.cmp(&b.1)));
                     if best_words.len() > limit * 2 {
                         best_words.truncate(limit * 2);
                     }

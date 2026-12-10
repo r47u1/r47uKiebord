@@ -2,7 +2,7 @@ pub mod binary_dict;
 pub mod combined_parser;
 pub mod proximity;
 
-use binary_dict::BinaryDict;
+use binary_dict::{normalize_bengali, BinaryDict};
 use combined_parser::CombinedParser;
 use proximity::KeyProximity;
 use std::collections::HashMap;
@@ -181,6 +181,77 @@ pub fn generate_dict_assets(combined_dir: &Path, out_dir: &Path) -> std::io::Res
 /// Main entry point for query suggestions: exact completions + proximity typo corrections.
 /// Returns a pipe-delimited string of suggestions, e.g. "the|that|this"
 pub fn get_suggestions(input: &str, lang_or_layout: &str, max_results: usize) -> String {
+    get_suggestions_with_context(input, lang_or_layout, max_results, "")
+}
+
+/// Like `get_suggestions`, but candidates that commonly follow `prev_word`
+/// (bigram followers) are boosted, so composing suggestions use context:
+/// after আমি, typing ভা ranks ভালো first; after কেমন, typing আ surfaces আছো.
+pub fn get_suggestions_with_context(
+    input: &str,
+    lang_or_layout: &str,
+    max_results: usize,
+    prev_word: &str,
+) -> String {
+    let prev = normalize_bengali(prev_word.trim());
+    if prev.is_empty() {
+        return collect_suggestions(input, lang_or_layout, max_results).join("|");
+    }
+    let dict_opt = get_binary_dict(lang_or_layout);
+    let followers: HashMap<String, u8> = match dict_opt {
+        Some(dict) => dict.bigram_followers(&prev).into_iter().collect(),
+        None => HashMap::new(),
+    };
+    if followers.is_empty() {
+        return collect_suggestions(input, lang_or_layout, max_results).join("|");
+    }
+    // Wider pool so context-relevant completions ranked below the cut can surface.
+    let pool = (max_results * 2).clamp(max_results, 24);
+    let mut words = collect_suggestions(input, lang_or_layout, pool);
+    let normalized_input = normalize_bengali(input.trim());
+    // Add bigram followers that complete the typed prefix but missed the pool.
+    for follower in followers.keys() {
+        if follower != &normalized_input
+            && follower.starts_with(&normalized_input)
+            && !words.contains(follower)
+        {
+            words.push(follower.clone());
+        }
+    }
+    // Pin the exact typed word first when it is a dictionary word; re-rank the rest.
+    let pin_exact = words.first().map_or(false, |w| w == &normalized_input)
+        && dict_opt.map_or(false, |d| d.contains_word(&normalized_input));
+    let start = if pin_exact { 1 } else { 0 };
+    let total = words.len();
+    let mut scored: Vec<(usize, f32, String)> = words
+        .into_iter()
+        .enumerate()
+        .map(|(idx, w)| {
+            let mut score = (total - idx) as f32 * 2.0;
+            if idx >= start {
+                if let Some(&bf) = followers.get(&w) {
+                    score += 10.0 + (bf as f32) / 8.0;
+                }
+            }
+            (idx, score, w)
+        })
+        .collect();
+    scored[start..].sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    scored
+        .into_iter()
+        .take(max_results)
+        .map(|(_, _, w)| w)
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+fn collect_suggestions(input: &str, lang_or_layout: &str, max_results: usize) -> Vec<String> {
+    let normalized = normalize_bengali(input);
+    let input = normalized.as_str();
     let is_bn = lang_or_layout.starts_with("bn");
     let dict_opt = get_binary_dict(lang_or_layout);
     let prox = KeyProximity::for_layout(lang_or_layout);
@@ -569,15 +640,16 @@ pub fn get_suggestions(input: &str, lang_or_layout: &str, max_results: usize) ->
             words.retain(|w| !w.chars().any(|c| ('\u{0980}'..='\u{09FF}').contains(&c)));
         }
 
-        words.join("|")
+        words
     } else {
-        String::new()
+        Vec::new()
     }
 }
 
 /// Checks whether `word` exists as an exact terminal word in the specified dictionary.
 pub fn is_word(word: &str, lang_or_layout: &str) -> bool {
-    let trimmed = word.trim();
+    let normalized = normalize_bengali(word.trim());
+    let trimmed = normalized.as_str();
     if trimmed.is_empty() {
         return false;
     }
@@ -595,7 +667,24 @@ pub fn predict_next_words(prev_word: &str, lang_or_layout: &str, max_results: us
     let dict_opt = get_binary_dict(lang_or_layout);
 
     if let Some(dict) = dict_opt {
-        let mut words = dict.predict_next(prev_word, max_results);
+        let prev = normalize_bengali(prev_word.trim());
+        let mut words = if prev.is_empty() {
+            Vec::new()
+        } else {
+            dict.predict_next(&prev, max_results)
+        };
+        // Fallback: unknown previous word / sentence start / few bigrams ->
+        // fill with the most frequent words so the strip is never empty.
+        if words.len() < max_results {
+            for w in dict.top_idle_words(max_results + words.len() + 1) {
+                if words.len() >= max_results {
+                    break;
+                }
+                if w != prev && !words.contains(&w) {
+                    words.push(w);
+                }
+            }
+        }
         if is_bn {
             words.retain(|w| !w.chars().any(|c| c.is_ascii_alphabetic()));
         } else {
@@ -981,5 +1070,70 @@ fn test_iphone_casing() {
         assert!(is_word("merhaba", "test_lang"));
 
         let _ = std::fs::remove_file(dict_path);
+    }
+
+    #[test]
+    fn test_prediction_fallback_never_empty() {
+        // Sentence start (no previous word) -> top unigrams.
+        let start = predict_next_words("", "bn", 5);
+        let start_items: Vec<&str> = start.split('|').filter(|w| !w.is_empty()).collect();
+        assert_eq!(start_items.len(), 5, "sentence-start strip: {}", start);
+
+        // Unknown previous word -> same fallback, never empty.
+        let unknown = predict_next_words("অজানাশব্দক্স", "bn", 5);
+        assert!(!unknown.is_empty(), "unknown prev must fall back");
+
+        // Known word with few bigrams fills up to the limit.
+        let filled = predict_next_words("ধন্যবাদ", "bn", 8);
+        let filled_items: Vec<&str> = filled.split('|').filter(|w| !w.is_empty()).collect();
+        assert_eq!(filled_items.len(), 8, "filled strip: {}", filled);
+        assert_eq!(filled_items[0], "আপনাকে");
+
+        // English sentence start also falls back.
+        let en_start = predict_next_words("", "en", 3);
+        assert!(!en_start.is_empty());
+    }
+
+    #[test]
+    fn test_decomposed_nukta_normalization() {
+        // হয় written decomposed (হ + য + ়) must predict like precomposed হয়.
+        let decomposed = "হ\u{09AF}\u{09BC}";
+        let precomposed = predict_next_words("হয়", "bn", 3);
+        let from_decomposed = predict_next_words(decomposed, "bn", 3);
+        assert_eq!(from_decomposed, precomposed);
+        assert!(is_word(decomposed, "bn"));
+        assert_eq!(normalize_bengali("ব\u{09A1}\u{09BC}"), "ব\u{09DC}");
+    }
+
+    #[test]
+    fn test_context_boost_while_composing() {
+        // After কেমন, typing আ should surface আছো/আছে near the top,
+        // ahead of generic আ-completions like আমি/আমার.
+        let with_ctx = get_suggestions_with_context("আ", "bn_borno", 5, "কেমন");
+        let items: Vec<&str> = with_ctx.split('|').collect();
+        assert!(
+            items.iter().take(3).any(|w| *w == "আছো" || *w == "আছে"),
+            "context suggestions after কেমন: {}",
+            with_ctx
+        );
+
+        // After ধন্যবাদ, typing আ boosts its top follower আপনাকে into the top 3,
+        // ahead of generic আ-completions.
+        let apnake = get_suggestions_with_context("আ", "bn_borno", 5, "ধন্যবাদ");
+        assert!(
+            apnake.split('|').take(3).any(|w| w == "আপনাকে"),
+            "suggestions: {}",
+            apnake
+        );
+
+        // Exact dictionary word typed stays pinned first even with context.
+        let exact = get_suggestions_with_context("ভালো", "bn_borno", 5, "কেমন");
+        assert_eq!(exact.split('|').next(), Some("ভালো"), "suggestions: {}", exact);
+
+        // No context behaves like plain get_suggestions.
+        assert_eq!(
+            get_suggestions_with_context("আম", "bn_borno", 5, ""),
+            get_suggestions("আম", "bn_borno", 5)
+        );
     }
 }

@@ -84,6 +84,7 @@ import com.codepotro.borno.feature.ime.action.InputModeResolver
 import com.codepotro.borno.feature.ime.action.SymbolModeAutoReturnState
 import com.codepotro.borno.feature.ime.ui.KeyboardRootView
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionCandidate
+import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionOrdering
 import com.codepotro.borno.feature.ime.ui.textedit.TextAction
 import com.codepotro.borno.feature.ime.ui.toolbar.ToolbarAction
 import com.codepotro.borno.feature.ime.voice.VoiceInputManager
@@ -4244,6 +4245,19 @@ class KiebordService : InputMethodService() {
         return s.substring(start, end)
     }
 
+    /**
+     * Normalizes decomposed Bengali nukta forms (য+়, ড+়, ঢ+়) to the
+     * precomposed codepoints (য়, ড়, ঢ়) used by the dictionary, so words
+     * typed on other keyboards still match prediction/learned lookups.
+     */
+    private fun normalizeBengaliText(text: String): String {
+        if (!text.contains('\u09BC')) return text
+        return text
+            .replace("\u09AF\u09BC", "\u09DF")
+            .replace("\u09A1\u09BC", "\u09DC")
+            .replace("\u09A2\u09BC", "\u09DD")
+    }
+
     private fun getPrecedingWord(excludeComposing: Boolean = false): String {
         val ic = currentInputConnection ?: return ""
         val text = ic.getTextBeforeCursor(100, 0)?.toString() ?: return ""
@@ -4265,13 +4279,13 @@ class KiebordService : InputMethodService() {
                 composing.isNotEmpty() && text.trimEnd().endsWith(composing) -> text.trimEnd().dropLast(composing.length)
                 raw.isNotEmpty() && text.endsWith(raw) -> text.dropLast(raw.length)
                 raw.isNotEmpty() && text.trimEnd().endsWith(raw) -> text.trimEnd().dropLast(raw.length)
-                else -> return secondToLastToken(text)
+                else -> return normalizeBengaliText(secondToLastToken(text))
             }
         } else {
             text
         }
 
-        return lastToken(textToProcess)
+        return normalizeBengaliText(lastToken(textToProcess))
     }
 
     private fun handleCandidateSelect(candidate: SuggestionCandidate) {
@@ -4738,7 +4752,8 @@ class KiebordService : InputMethodService() {
                     }
 
                     for (w in learnedCandidates.distinct()) {
-                        if (w != primaryWord && list.size < 12 && list.none { it.text == w }) {
+                        // Cap at 10 to reserve slots for dictionary completions.
+                        if (w != primaryWord && list.size < 10 && list.none { it.text == w }) {
                             list.add(SuggestionCandidate(text = w, isPrimary = false))
                         }
                     }
@@ -4749,7 +4764,7 @@ class KiebordService : InputMethodService() {
                         raw.contains("oi", ignoreCase = true) ||
                         (raw.contains("ri") && !raw.contains("rri"))
                 for ((idx, alt) in phoneticAlts.withIndex()) {
-                    if (list.size < 12 && list.none { it.text == alt }) {
+                    if (list.size < 10 && list.none { it.text == alt }) {
                         val isLearned = userDictionaryRepo.isLearned(alt)
                         val isDirectComplexKarAlt = hasComplexKarLower && idx == 0
                         val isDictWord = isLearned || isDirectComplexKarAlt || NativeEngine.isDictionaryWord(alt, "bn")
@@ -4759,33 +4774,50 @@ class KiebordService : InputMethodService() {
                     }
                 }
 
-                // 5. Dictionary completions from bn.dict matching primary transliteration prefix
-                if (primaryWord.isNotEmpty() && list.size < 12) {
-                    val dictMatches = if (preferencesState.bengaliSmartPhonetic && activeLayout.id == KiebordPreferences.LAYOUT_BN_BORNO) {
-                        NativeEngine.querySuggestions(primaryWord, activeLayout.id, 12)
+                // 5. Dictionary completions from bn.dict matching primary
+                // transliteration prefix, boosted by previous-word context.
+                var dictMatches = emptyList<String>()
+                if (primaryWord.isNotEmpty()) {
+                    val prevWord = getPrecedingWord(excludeComposing = true)
+                    dictMatches = if (preferencesState.bengaliSmartPhonetic && activeLayout.id == KiebordPreferences.LAYOUT_BN_BORNO) {
+                        NativeEngine.querySuggestions(primaryWord, activeLayout.id, 12, prevWord)
                     } else {
-                        NativeEngine.querySuggestions(primaryWord, "bn_exact", 12)
+                        NativeEngine.querySuggestions(primaryWord, "bn_exact", 12, prevWord)
                     }.filter { it != primaryWord && !containsLatinText(it) }
 
                     for (match in dictMatches) {
-                        if (list.size < 12 && list.none { it.text == match }) {
+                        if (list.none { it.text == match }) {
                             list.add(SuggestionCandidate(text = match, isPrimary = false))
                         }
                     }
                 }
 
-                insertEmojiSuggestions(list, raw)
-                activeSuggestions = filterAndMarkCandidates(list.take(12))
+                // Top dictionary completions belong in the first three slots.
+                // If the exact transliteration is not a dictionary word and a
+                // strong completion exists, the completion takes the primary
+                // slot (personal shortcuts and remembered choices still win).
+                val demotePrimary = personalShortcuts.isEmpty() &&
+                    !isBornoRememberedChoice &&
+                    primaryWord.isNotEmpty() &&
+                    dictMatches.isNotEmpty() &&
+                    !NativeEngine.isDictionaryWord(primaryWord, "bn")
+                val ordered = SuggestionOrdering.orderComposingCandidates(
+                    candidates = list,
+                    primaryText = primaryWord,
+                    dictTexts = dictMatches,
+                    demotePrimary = demotePrimary
+                ).toMutableList()
+
+                insertEmojiSuggestions(ordered, raw)
+                activeSuggestions = filterAndMarkCandidates(ordered.take(12))
                 return
             } else if (composingBuffer.isEmpty()) {
-                val notInWord = if (knownNotInWord) {
-                    true
-                } else {
-                    val ic = currentInputConnection
-                    val textBefore = ic?.getTextBeforeCursor(2, 0)?.toString() ?: ""
-                    val textAfter = ic?.getTextAfterCursor(2, 0)?.toString() ?: ""
+                val ic = currentInputConnection
+                val textBefore = ic?.getTextBeforeCursor(2, 0)?.toString() ?: ""
+                val textAfter = ic?.getTextAfterCursor(2, 0)?.toString() ?: ""
+                // Empty field = sentence start: show fallback predictions.
+                val notInWord = knownNotInWord || textBefore.isEmpty() ||
                     ComposingWordUtils.shouldPredictNextWord(textBefore, textAfter, ::isRecomposableWordChar)
-                }
                 if (!preferencesState.nextWordPrediction ||
                     hasDoubleOrGreaterSpacing() ||
                     !notInWord
@@ -4798,9 +4830,9 @@ class KiebordService : InputMethodService() {
                     userDictionaryRepo.getNextWords(prev, 5) { !containsLatinText(it) }
                 } else emptyList()
                 val predLang = if (isBanglaLayout(activeLayout)) "bn" else activeLayout.id
-                val predictions = if (prev.isNotEmpty()) {
-                    NativeEngine.queryNextWords(prev, predLang, 10).filter { !containsLatinText(it) }
-                } else emptyList()
+                // Engine falls back to top unigrams for unknown/empty prev.
+                val predictions = NativeEngine.queryNextWords(prev, predLang, 10)
+                    .filter { !containsLatinText(it) }
                 val merged = (learnedNext + predictions).distinct().take(12)
                 activeSuggestions = filterAndMarkCandidates(merged.mapIndexed { idx, word ->
                     SuggestionCandidate(text = word, isPrimary = idx == 0)
@@ -4831,8 +4863,10 @@ class KiebordService : InputMethodService() {
                 } else emptyList()
                 (direct + lower).distinct()
             } else emptyList()
-            val matches = NativeEngine.querySuggestions(queryPrefix, config.dictLang, 12)
-                .filter(config.isValidCandidate)
+            val matches = NativeEngine.querySuggestions(
+                queryPrefix, config.dictLang, 12,
+                getPrecedingWord(excludeComposing = true)
+            ).filter(config.isValidCandidate)
 
             val rawMergedWords = if (shortcutWords.isNotEmpty()) {
                 (shortcutWords + listOf(prefix) + otherPersonalWords + learned + matches).distinct().take(12)
@@ -4866,14 +4900,12 @@ class KiebordService : InputMethodService() {
 
             activeSuggestions = filterAndMarkCandidates(candidateList)
         } else {
-            val notInWord = if (knownNotInWord) {
-                true
-            } else {
-                val ic = currentInputConnection
-                val textBefore = ic?.getTextBeforeCursor(2, 0)?.toString() ?: ""
-                val textAfter = ic?.getTextAfterCursor(2, 0)?.toString() ?: ""
+            val ic = currentInputConnection
+            val textBefore = ic?.getTextBeforeCursor(2, 0)?.toString() ?: ""
+            val textAfter = ic?.getTextAfterCursor(2, 0)?.toString() ?: ""
+            // Empty field = sentence start: show fallback predictions.
+            val notInWord = knownNotInWord || textBefore.isEmpty() ||
                 ComposingWordUtils.shouldPredictNextWord(textBefore, textAfter, ::isRecomposableWordChar)
-            }
             if (!preferencesState.nextWordPrediction ||
                 hasDoubleOrGreaterSpacing() ||
                 !notInWord
@@ -4887,9 +4919,9 @@ class KiebordService : InputMethodService() {
             val learnedNext = if (preferencesState.learnedWordsEnabled && prev.isNotEmpty()) {
                 userDictionaryRepo.getNextWords(prev, 5, config.isValidCandidate)
             } else emptyList()
-            val predictions = if (prev.isNotEmpty()) {
-                NativeEngine.queryNextWords(prev, config.dictLang, 10).filter(config.isValidCandidate)
-            } else emptyList()
+            // Engine falls back to top unigrams for unknown/empty prev.
+            val predictions = NativeEngine.queryNextWords(prev, config.dictLang, 10)
+                .filter(config.isValidCandidate)
             val merged = (learnedNext + predictions).distinct().take(12)
             rawNextWordPredictions = merged
             nextWordManualShiftActive = false
