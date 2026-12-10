@@ -905,7 +905,23 @@ def main(argv=None):
 
     if args.cmd == "compile":
         with open(args.src, encoding="utf-8") as fh:
-            meta, unigrams, bigrams, trigrams = parse_combined(fh.read())
+            content = fh.read()
+        meta, unigrams, bigrams, trigrams = parse_combined(content)
+        # Integrity check: bn.combined is pushed in bn.combined.d/part-*
+        # chunks and reassembled by CI; a partial assembly (some parts not
+        # yet pushed) must fail loudly instead of compiling a truncated
+        # dictionary that dictionary-sync would then commit.
+        declared = re.search(
+            r"Trigrams: (\d+) \(prev2, prev1\) pairs,\s*# (\d+) followers",
+            content)
+        if declared:
+            want_pairs, want_followers = int(declared.group(1)), int(declared.group(2))
+            got_followers = sum(len(v) for v in trigrams.values())
+            if len(trigrams) != want_pairs or got_followers != want_followers:
+                raise SystemExit(
+                    "trigram integrity check failed: header declares %d pairs / "
+                    "%d followers, parsed %d / %d (partial bn.combined assembly?)"
+                    % (want_pairs, want_followers, len(trigrams), got_followers))
         data = compile_combined(meta, unigrams, bigrams, trigrams)
         with open(args.dst, "wb") as fh:
             fh.write(data)
