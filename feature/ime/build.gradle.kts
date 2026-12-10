@@ -115,6 +115,7 @@ dependencies {
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.androidx.emoji2.emojipicker)
     implementation(libs.androidx.emoji2)
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit)
 }

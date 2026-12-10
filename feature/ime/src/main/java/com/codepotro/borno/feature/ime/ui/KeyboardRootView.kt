@@ -126,6 +126,11 @@ import com.codepotro.borno.feature.ime.action.ActionKeyVisual
 import com.codepotro.borno.feature.ime.action.SpacebarLayoutSwipeHelper
 import com.codepotro.borno.feature.ime.ui.textedit.TextAction
 import com.codepotro.borno.feature.ime.ui.textedit.TextEditPanelView
+import com.codepotro.borno.feature.ime.translate.TranslateCapture
+import com.codepotro.borno.feature.ime.translate.TranslationConfig
+import com.codepotro.borno.feature.ime.translate.dropLastGrapheme
+import com.codepotro.borno.feature.ime.ui.translate.TranslatePanelView
+import com.codepotro.borno.feature.ime.ui.translate.TranslatePickerSide
 import com.codepotro.borno.feature.ime.ui.suggestion.ExpandedSuggestionsPanelView
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionCandidate
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionLongPressDialog
@@ -268,6 +273,14 @@ fun KeyboardRootView(
     onStartVoiceTyping: () -> Unit = {},
     onDismissVoiceTyping: () -> Unit = {},
     voiceTypingEnabled: Boolean = true,
+    translateConfig: TranslationConfig = TranslationConfig(),
+    translateSourceLang: String = "bn",
+    translateTargetLang: String = "en",
+    translateAuto: Boolean = false,
+    onTranslatePairChange: (String, String) -> Unit = { _, _ -> },
+    onCaptureTranslateSource: () -> TranslateCapture = { TranslateCapture() },
+    onInsertTranslation: (String, Boolean, TranslateCapture) -> Boolean = { _, _, _ -> false },
+    onOpenTranslateSettings: () -> Unit = {},
     isNumberPadActive: Boolean = false,
     onToggleNumberPad: () -> Unit = {},
     enablePopupHeadroom: Boolean = isInteractive,
@@ -353,6 +366,7 @@ fun KeyboardRootView(
         ToolbarAction.SETTINGS
     )
     val defaultDrawer = listOf(
+        ToolbarAction.TRANSLATE,
         ToolbarAction.RESIZER,
         ToolbarAction.FLOATING,
         ToolbarAction.NUMBER_ROW_TOGGLE,
@@ -470,6 +484,12 @@ fun KeyboardRootView(
     var isEmojiOpen by remember { mutableStateOf(false) }
     var isEmojiSearchOpen by remember { mutableStateOf(false) }
     var emojiSearchQuery by remember { mutableStateOf("") }
+    var isTranslateOpen by remember { mutableStateOf(false) }
+    var translateInput by remember { mutableStateOf("") }
+    var translateCapture by remember { mutableStateOf(TranslateCapture()) }
+    var translatePickerSide by remember { mutableStateOf<TranslatePickerSide?>(null) }
+    var translatePickerQuery by remember { mutableStateOf("") }
+    var translateRequestTick by remember { mutableIntStateOf(0) }
 
     val handleKeyTapUnified: (KeyDef) -> Unit = { key ->
         if (gestureTrail.isNotEmpty() || fadingTrail.isNotEmpty() || liveGestureCandidate != null) {
@@ -491,6 +511,34 @@ fun KeyboardRootView(
             isEmojiOpen = true
             isEmojiSearchOpen = false
             emojiSearchQuery = ""
+            isTranslateOpen = false
+            translatePickerSide = null
+        } else if (isTranslateOpen) {
+            // Same pattern as emoji search: keys type into the panel instead
+            // of the editor. Layout/shift keys fall through so the user can
+            // switch layouts (e.g. to a fixed Bangla layout) while translating.
+            when (key.type) {
+                KeyType.CHARACTER -> {
+                    val text = key.commitText ?: key.label
+                    if (translatePickerSide != null) translatePickerQuery += text
+                    else translateInput += text
+                }
+                KeyType.DELETE -> {
+                    if (translatePickerSide != null) {
+                        translatePickerQuery = dropLastGrapheme(translatePickerQuery)
+                    } else {
+                        translateInput = dropLastGrapheme(translateInput)
+                    }
+                }
+                KeyType.SPACE -> {
+                    if (translatePickerSide == null) translateInput += " "
+                }
+                KeyType.ACTION -> {
+                    if (translatePickerSide != null) translatePickerSide = null
+                    else translateRequestTick++
+                }
+                else -> onKeyTap(key)
+            }
         } else if (isEmojiSearchOpen) {
             when (key.type) {
                 KeyType.CHARACTER -> {
@@ -890,6 +938,8 @@ fun KeyboardRootView(
             isEmojiOpen = false
             isTextEditOpen = false
             isClipboardOpen = false
+            isTranslateOpen = false
+            translatePickerSide = null
             undoActionPillState = null
             isResizerOpen = false
             isSuggestionsExpanded = false
@@ -947,7 +997,7 @@ fun KeyboardRootView(
 
     val emojiRowHeight = if (isLandscape) (37 * scaleFactor).coerceIn(30f, 44f).dp else (43 * scaleFactor).coerceIn(36f, 50f).dp
     val isEmojiRowVisible = showEmojiRow && !isEmojiSearchOpen && !isToolsDrawerOpen &&
-        !isSuggestionsExpanded && !isTextEditOpen && !isClipboardOpen && !isEmojiOpen
+        !isSuggestionsExpanded && !isTextEditOpen && !isClipboardOpen && !isEmojiOpen && !isTranslateOpen
     val effectiveEmojiRowHeight = if (isEmojiRowVisible) emojiRowHeight else 0.dp
 
     fun calculateTotalKeyboardHeight(rowHeightDp: Dp): Dp {
@@ -1002,6 +1052,8 @@ fun KeyboardRootView(
     val handleToolbarAction: (ToolbarAction) -> Unit = { action ->
         when (action) {
             ToolbarAction.TEXT_EDIT -> {
+                isTranslateOpen = false
+                translatePickerSide = null
                 isTextEditOpen = true
                 isToolsDrawerOpen = false
                 isEmojiOpen = false
@@ -1015,6 +1067,8 @@ fun KeyboardRootView(
                 }
                 isEmojiOpen = !isEmojiOpen
                 if (isEmojiOpen) {
+                    isTranslateOpen = false
+                    translatePickerSide = null
                     isToolsDrawerOpen = false
                     isClipboardOpen = false
                     isTextEditOpen = false
@@ -1053,6 +1107,8 @@ fun KeyboardRootView(
                 onKeyPopupsToggle?.invoke(showKeyPopups)
             }
             ToolbarAction.THEME_TOGGLE -> {
+                isTranslateOpen = false
+                translatePickerSide = null
                 isToolsDrawerOpen = false
                 isToolbarOptionsVisible = false
                 isEmojiOpen = false
@@ -1068,12 +1124,16 @@ fun KeyboardRootView(
                 isEmojiOpen = false
                 isResizerOpen = false
                 isSuggestionsExpanded = false
+                isTranslateOpen = false
+                translatePickerSide = null
                 isClipboardOpen = !isClipboardOpen
                 if (isClipboardOpen) {
                     clipboardManager?.syncFromSystemClipboard(context)
                 }
             }
             ToolbarAction.FLOATING -> {
+                isTranslateOpen = false
+                translatePickerSide = null
                 isToolsDrawerOpen = false
                 isToolbarOptionsVisible = false
                 isEmojiOpen = false
@@ -1103,6 +1163,8 @@ fun KeyboardRootView(
                 }
             }
             ToolbarAction.SETTINGS -> {
+                isTranslateOpen = false
+                translatePickerSide = null
                 isToolsDrawerOpen = false
                 isToolbarOptionsVisible = false
                 isEmojiOpen = false
@@ -1135,6 +1197,8 @@ fun KeyboardRootView(
                 onTextAction(TextAction.REDO, false)
             }
             ToolbarAction.NUMBER_PAD -> {
+                isTranslateOpen = false
+                translatePickerSide = null
                 isToolsDrawerOpen = false
                 isEmojiOpen = false
                 isTextEditOpen = false
@@ -1142,6 +1206,31 @@ fun KeyboardRootView(
                 isResizerOpen = false
                 isSuggestionsExpanded = false
                 onToggleNumberPad()
+            }
+            ToolbarAction.TRANSLATE -> {
+                if (isTranslateOpen) {
+                    isTranslateOpen = false
+                    translatePickerSide = null
+                } else {
+                    // Capture first (selection, else text before cursor);
+                    // the service finishes any composing word before reading.
+                    val capture = onCaptureTranslateSource()
+                    translateCapture = capture
+                    translateInput = capture.text
+                    translatePickerSide = null
+                    translatePickerQuery = ""
+                    isToolsDrawerOpen = false
+                    isToolbarOptionsVisible = false
+                    isEmojiOpen = false
+                    isEmojiSearchOpen = false
+                    emojiSearchQuery = ""
+                    isTextEditOpen = false
+                    isClipboardOpen = false
+                    isResizerOpen = false
+                    isSuggestionsExpanded = false
+                    isLanguagePickerOpen = false
+                    isTranslateOpen = true
+                }
             }
             ToolbarAction.EMOJI_ROW_TOGGLE -> {
                 showEmojiRow = !showEmojiRow
@@ -1165,6 +1254,7 @@ fun KeyboardRootView(
             ToolbarAction.CLIPBOARD -> isClipboardOpen
             ToolbarAction.TEXT_EDIT -> isTextEditOpen
             ToolbarAction.NUMBER_PAD -> isNumberPadActive
+            ToolbarAction.TRANSLATE -> isTranslateOpen
             else -> false
         }
     }
@@ -1291,7 +1381,49 @@ fun KeyboardRootView(
                 showKeyBorders = showKeyBorders
             )
         } else {
-            if (isEmojiSearchOpen) {
+            if (isTranslateOpen) {
+                TranslatePanelView(
+                    input = translateInput,
+                    onInputChange = { translateInput = it },
+                    capture = translateCapture,
+                    onRefreshCapture = {
+                        val capture = onCaptureTranslateSource()
+                        if (capture.text.isNotEmpty() ||
+                            capture.kind == com.codepotro.borno.feature.ime.translate.TranslateCaptureKind.BLOCKED
+                        ) {
+                            translateCapture = capture
+                            translateInput = capture.text
+                        }
+                    },
+                    pickerSide = translatePickerSide,
+                    pickerQuery = translatePickerQuery,
+                    onPickerSideChange = { side ->
+                        translatePickerSide = side
+                        translatePickerQuery = ""
+                    },
+                    initialSourceCode = translateSourceLang,
+                    initialTargetCode = translateTargetLang,
+                    onPairChange = onTranslatePairChange,
+                    config = translateConfig,
+                    autoTranslate = translateAuto,
+                    translateRequestTick = translateRequestTick,
+                    onInsert = onInsertTranslation,
+                    onOpenSettings = {
+                        isTranslateOpen = false
+                        translatePickerSide = null
+                        onOpenTranslateSettings()
+                    },
+                    onClose = {
+                        performHaptic(HapticFeedbackType.TextHandleMove)
+                        isTranslateOpen = false
+                        translatePickerSide = null
+                    },
+                    colorScheme = colorScheme,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = topBarStartInset, end = topBarEndInset)
+                )
+            } else if (isEmojiSearchOpen) {
                 EmojiSearchCardView(
                     query = emojiSearchQuery,
                     onQueryChange = { emojiSearchQuery = it },
@@ -1624,6 +1756,7 @@ fun KeyboardRootView(
                             isOneHandedActive = oneHandedSide != "OFF",
                             isTextEditActive = isTextEditOpen,
                             isClipboardActive = isClipboardOpen,
+                            isTranslateActive = isTranslateOpen,
                             isTraditionalModeActive = traditionalMode,
                             isNumberPadActive = isNumberPadActive,
                             isEmojiRowActive = showEmojiRow,

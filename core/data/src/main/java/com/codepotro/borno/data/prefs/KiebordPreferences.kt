@@ -80,7 +80,18 @@ data class KiebordPreferences(
 
     // Toolbar rearrangement persistence
     val pinnedTools: List<String> = listOf("EMOJI", "TEXT_EDIT", "NUMBER_PAD", "CLIPBOARD", "SETTINGS"),
-    val drawerTools: List<String> = listOf("RESIZER", "FLOATING", "NUMBER_ROW_TOGGLE", "SECONDARY_KEYS_TOGGLE", "KEY_POPUP_TOGGLE", "ONE_HANDED", "THEME_TOGGLE", "TRADITIONAL_MODE", "UNDO", "REDO", "EMOJI_ROW_TOGGLE"),
+    val drawerTools: List<String> = listOf("TRANSLATE", "RESIZER", "FLOATING", "NUMBER_ROW_TOGGLE", "SECONDARY_KEYS_TOGGLE", "KEY_POPUP_TOGGLE", "ONE_HANDED", "THEME_TOGGLE", "TRADITIONAL_MODE", "UNDO", "REDO", "EMOJI_ROW_TOGGLE"),
+
+    // Translation (in-keyboard panel). Provider credentials are the user's
+    // own, entered in Settings; nothing is hardcoded. Default provider is
+    // keyless MyMemory; default pair Bangla -> English, last pair remembered.
+    val translateProvider: String = TRANSLATE_PROVIDER_MYMEMORY,
+    val translateMyMemoryEmail: String = "",
+    val translateLibreUrl: String = "",
+    val translateLibreApiKey: String = "",
+    val translateSourceLang: String = "bn",
+    val translateTargetLang: String = "en",
+    val translateAuto: Boolean = false,
 
     // Voice Typing
     val voiceTypingEnabled: Boolean = true,
@@ -125,6 +136,9 @@ data class KiebordPreferences(
 
     companion object {
         const val VOICE_PROVIDER_GOOGLE = "google"
+
+        const val TRANSLATE_PROVIDER_MYMEMORY = "mymemory"
+        const val TRANSLATE_PROVIDER_LIBRETRANSLATE = "libretranslate"
 
         const val THEME_DEFAULT_DARK = "default_dark"
         const val THEME_AMOLED_BLACK = "amoled_black"

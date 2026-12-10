@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.SettingsBackupRestore
 import androidx.compose.material.icons.outlined.Spellcheck
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -255,8 +256,15 @@ fun SettingsMainScreen(
             SettingsNavigationItem(
                 title = "Voice Typing",
                 icon = Icons.Outlined.Mic,
-                position = GroupPosition.BOTTOM,
+                position = GroupPosition.MIDDLE,
                 onClick = { onNavigate(SettingsScreen.VoiceTyping) }
+            )
+
+            SettingsNavigationItem(
+                title = "Translation",
+                icon = Icons.Outlined.Translate,
+                position = GroupPosition.BOTTOM,
+                onClick = { onNavigate(SettingsScreen.Translation) }
             )
         }
 
