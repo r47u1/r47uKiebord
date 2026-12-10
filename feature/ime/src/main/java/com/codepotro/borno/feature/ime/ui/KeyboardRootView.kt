@@ -128,6 +128,7 @@ import com.codepotro.borno.feature.ime.ui.emoji.EmojiSearchResultsStrip
 import com.codepotro.borno.feature.ime.ui.emoji.EmojiSearchCatalog
 import com.codepotro.borno.feature.ime.ui.resizer.LiveResizerOverlay
 import com.codepotro.borno.feature.ime.action.ActionKeyVisual
+import com.codepotro.borno.feature.ime.action.DeletionUndoAvailability
 import com.codepotro.borno.feature.ime.action.SpacebarLayoutSwipeHelper
 import com.codepotro.borno.feature.ime.ui.textedit.TextAction
 import com.codepotro.borno.feature.ime.ui.textedit.TextEditPanelView
@@ -152,8 +153,10 @@ import com.codepotro.borno.theme.effectiveToolbarBackground
 import com.codepotro.borno.theme.effectiveToolbarForeground
 
 sealed class UndoRedoPillState {
-    data class CanUndo(val text: String, val isPaste: Boolean = false, val isBatchDelete: Boolean = false) : UndoRedoPillState()
-    data class CanRedo(val text: String, val isPaste: Boolean = false, val isBatchDelete: Boolean = false) : UndoRedoPillState()
+    // isDeletionUndo: restore/re-delete via Kiebord's own DeletionUndoStack.
+    // Otherwise (paste) the pill delegates to the editor's undo/redo.
+    data class CanUndo(val text: String, val isPaste: Boolean = false, val isDeletionUndo: Boolean = false) : UndoRedoPillState()
+    data class CanRedo(val text: String, val isPaste: Boolean = false, val isDeletionUndo: Boolean = false) : UndoRedoPillState()
 }
 
 fun resolveEffectiveKey(
@@ -212,6 +215,9 @@ fun KeyboardRootView(
     clipboardManager: SandboxedClipboardManager? = null,
     onPasteClip: (String) -> Unit = {},
     onOpenClipboardSettings: () -> Unit = {},
+    deletionUndoAvailability: DeletionUndoAvailability? = null,
+    onUndoDeletion: () -> Unit = {},
+    onRedoDeletion: () -> Unit = {},
     // Clipboard images / recent screenshots (wired by KiebordService).
     onPasteImageClip: (ClipboardEntry) -> Unit = {},
     onShareImageClip: (ClipboardEntry) -> Unit = {},
@@ -219,7 +225,6 @@ fun KeyboardRootView(
     onPinScreenshot: (ScreenshotItem) -> Unit = {},
     onShareScreenshot: (ScreenshotItem) -> Unit = {},
     editorAcceptsImages: Boolean? = null,
-    lastDeletedBatch: String? = null,
     onGestureCommit: (List<Offset>, List<KeyCentroid>, Float) -> Unit = { _, _, _ -> },
     onGestureLivePredict: ((List<Offset>, List<KeyCentroid>, Float) -> String?)? = null,
     initialRowHeight: Dp? = null,
@@ -252,6 +257,8 @@ fun KeyboardRootView(
     onDeleteSwipeEnd: () -> Unit = {},
     onDeleteSwipeCancel: () -> Unit = {},
     onDeleteLongPressEnd: () -> Unit = {},
+    onDeleteSwipeRightUndo: () -> Unit = {},
+    undoDeletionEnabled: Boolean = false,
     fastDeleteEnabled: Boolean = false,
     selectiveDeleteEnabled: Boolean = true,
     spacebarSwipeMode: String = KiebordPreferences.SPACEBAR_MODE_SWIPE_LAYOUT_HOLD_CURSOR,
@@ -742,10 +749,24 @@ fun KeyboardRootView(
         }
     }
 
-    LaunchedEffect(lastDeletedBatch) {
-        if (!lastDeletedBatch.isNullOrEmpty()) {
-            undoActionPillState = UndoRedoPillState.CanUndo(text = lastDeletedBatch, isBatchDelete = true)
+    LaunchedEffect(deletionUndoAvailability) {
+        val availability = deletionUndoAvailability
+        if (availability != null && availability.text.isNotEmpty()) {
+            undoActionPillState = if (availability.canRedo) {
+                UndoRedoPillState.CanRedo(text = availability.text, isDeletionUndo = true)
+            } else {
+                UndoRedoPillState.CanUndo(text = availability.text, isDeletionUndo = true)
+            }
             clipboardManager?.clearQuickPaste()
+        } else if (availability == null) {
+            // Stack cleared / stale / below pill threshold: drop only our pill,
+            // never a paste pill the user may still be looking at.
+            val current = undoActionPillState
+            if ((current is UndoRedoPillState.CanUndo && current.isDeletionUndo) ||
+                (current is UndoRedoPillState.CanRedo && current.isDeletionUndo)
+            ) {
+                undoActionPillState = null
+            }
         }
     }
 
@@ -1617,16 +1638,17 @@ fun KeyboardRootView(
                                                 .clip(CircleShape)
                                                 .background(colorScheme.keyBackground)
                                                 .clickable {
-                                                    if (state.isBatchDelete) {
-                                                        onPasteClip(state.text)
+                                                    if (state.isDeletionUndo) {
+                                                        // Service updates deletionUndoAvailability,
+                                                        // which flips this pill to Redo (or clears it).
+                                                        onUndoDeletion()
                                                     } else {
                                                         onTextAction(TextAction.UNDO, false)
+                                                        undoActionPillState = UndoRedoPillState.CanRedo(
+                                                            text = state.text,
+                                                            isPaste = state.isPaste
+                                                        )
                                                     }
-                                                    undoActionPillState = UndoRedoPillState.CanRedo(
-                                                        text = state.text,
-                                                        isPaste = state.isPaste,
-                                                        isBatchDelete = state.isBatchDelete
-                                                    )
                                                 }
                                                 .padding(horizontal = pillPaddingH),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -1658,16 +1680,15 @@ fun KeyboardRootView(
                                                 .clip(CircleShape)
                                                 .background(colorScheme.actionKeyBackground)
                                                 .clickable {
-                                                    if (state.isBatchDelete) {
-                                                        onTextAction(TextAction.UNDO, false)
+                                                    if (state.isDeletionUndo) {
+                                                        onRedoDeletion()
                                                     } else {
                                                         onTextAction(TextAction.REDO, false)
+                                                        undoActionPillState = UndoRedoPillState.CanUndo(
+                                                            text = state.text,
+                                                            isPaste = state.isPaste
+                                                        )
                                                     }
-                                                    undoActionPillState = UndoRedoPillState.CanUndo(
-                                                        text = state.text,
-                                                        isPaste = state.isPaste,
-                                                        isBatchDelete = state.isBatchDelete
-                                                    )
                                                 }
                                                 .padding(horizontal = pillPaddingH),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -2102,6 +2123,8 @@ fun KeyboardRootView(
                             onDeleteSwipeEnd = onDeleteSwipeEnd,
                             onDeleteSwipeCancel = onDeleteSwipeCancel,
                             onDeleteLongPressEnd = onDeleteLongPressEnd,
+                            onDeleteSwipeRightUndo = onDeleteSwipeRightUndo,
+                            undoDeletionEnabled = undoDeletionEnabled,
                             fastDeleteEnabled = fastDeleteEnabled,
                             selectiveDeleteEnabled = selectiveDeleteEnabled,
                             onFastDelete = onFastDelete,
@@ -2192,6 +2215,8 @@ fun KeyboardRootView(
                                 onDeleteSwipeEnd = onDeleteSwipeEnd,
                                 onDeleteSwipeCancel = onDeleteSwipeCancel,
                                 onDeleteLongPressEnd = onDeleteLongPressEnd,
+                                onDeleteSwipeRightUndo = onDeleteSwipeRightUndo,
+                                undoDeletionEnabled = undoDeletionEnabled,
                                 fastDeleteEnabled = fastDeleteEnabled,
                                 selectiveDeleteEnabled = selectiveDeleteEnabled,
                                 spacebarSwipeMode = spacebarSwipeMode,
@@ -3547,6 +3572,8 @@ private fun NumberPadExtendedLayout(
     onDeleteSwipeEnd: () -> Unit,
     onDeleteSwipeCancel: () -> Unit,
     onDeleteLongPressEnd: () -> Unit = {},
+    onDeleteSwipeRightUndo: () -> Unit = {},
+    undoDeletionEnabled: Boolean = false,
     fastDeleteEnabled: Boolean = false,
     selectiveDeleteEnabled: Boolean = true,
     onFastDelete: () -> Unit = {},
@@ -3770,6 +3797,8 @@ private fun NumberPadExtendedLayout(
                                 onDeleteSwipeEnd = onDeleteSwipeEnd,
                                 onDeleteSwipeCancel = onDeleteSwipeCancel,
                                 onDeleteLongPressEnd = onDeleteLongPressEnd,
+                                onDeleteSwipeRightUndo = onDeleteSwipeRightUndo,
+                                undoDeletionEnabled = undoDeletionEnabled,
                                 fastDeleteEnabled = fastDeleteEnabled,
                                 selectiveDeleteEnabled = selectiveDeleteEnabled,
                                 onFastDelete = onFastDelete,
@@ -3827,6 +3856,8 @@ private fun NumberPadExtendedLayout(
                     onDeleteSwipeEnd = onDeleteSwipeEnd,
                     onDeleteSwipeCancel = onDeleteSwipeCancel,
                     onDeleteLongPressEnd = onDeleteLongPressEnd,
+                    onDeleteSwipeRightUndo = onDeleteSwipeRightUndo,
+                    undoDeletionEnabled = undoDeletionEnabled,
                     fastDeleteEnabled = fastDeleteEnabled,
                     onFastDelete = onFastDelete,
                     onShowMoreKeys = handleShowMoreKeys,
