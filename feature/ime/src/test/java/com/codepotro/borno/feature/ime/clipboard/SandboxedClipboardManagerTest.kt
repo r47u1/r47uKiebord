@@ -266,5 +266,278 @@ class SandboxedClipboardManagerTest {
         manager.purgeExpiredClips()
         assertFalse(manager.clips.any { it.text == "Another old clip" })
     }
-}
 
+    // ------------------------------------------------------------------
+    // Clipboard images
+    // ------------------------------------------------------------------
+
+    private fun fakeImageBytes(seed: Int, size: Int = 64): ByteArray =
+        ByteArray(size) { index -> (seed * 31 + index).toByte() }
+
+    @Test
+    fun testV1TextOnlyJsonLoadsAsTextEntries() {
+        val storage = java.io.File(tempFolder.root, "kiebord_clipboard_v1.json")
+        storage.writeText(
+            """
+            [
+              {
+                "id": "v1-id",
+                "text": "legacy clip",
+                "timestamp": 1730000000000,
+                "isPinned": true,
+                "isOtp": false
+              }
+            ]
+            """.trimIndent()
+        )
+
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        assertEquals(1, manager.clips.size)
+        val entry = manager.clips[0]
+        assertEquals("legacy clip", entry.text)
+        assertEquals(ClipboardEntryKind.TEXT, entry.kind)
+        assertFalse(entry.isImage)
+        assertTrue(entry.isPinned)
+        assertNull(entry.imageFileName)
+    }
+
+    @Test
+    fun testImageClipRoundTripPersistence() {
+        val manager1 = SandboxedClipboardManager(filesDir = tempFolder.root)
+        val bytes = fakeImageBytes(seed = 1)
+        val entry = manager1.addImageClipBytes(bytes, "image/png")!!
+
+        assertTrue(entry.isImage)
+        assertEquals("", entry.text)
+        assertEquals("image/png", entry.mimeType)
+        assertEquals(bytes.size.toLong(), entry.sizeBytes)
+        assertEquals(ClipboardImageLogic.sha256Hex(bytes), entry.contentHash)
+        val storedFile = manager1.imageFile(entry)!!
+        assertTrue(storedFile.exists())
+        assertTrue(storedFile.readBytes().contentEquals(bytes))
+        assertEquals(entry, manager1.quickPasteClip)
+
+        kotlinx.coroutines.runBlocking { manager1.saveClipsToDiskAwait() }
+
+        val manager2 = SandboxedClipboardManager(filesDir = tempFolder.root)
+        assertEquals(1, manager2.clips.size)
+        val loaded = manager2.clips[0]
+        assertTrue(loaded.isImage)
+        assertEquals(entry.imageFileName, loaded.imageFileName)
+        assertEquals(entry.contentHash, loaded.contentHash)
+        assertEquals("image/png", loaded.mimeType)
+        assertTrue(manager2.imageFile(loaded)!!.exists())
+    }
+
+    @Test
+    fun testImageEntryWithMissingFileIsDroppedOnLoad() {
+        val manager1 = SandboxedClipboardManager(filesDir = tempFolder.root)
+        val entry = manager1.addImageClipBytes(fakeImageBytes(seed = 2), "image/jpeg")!!
+        kotlinx.coroutines.runBlocking { manager1.saveClipsToDiskAwait() }
+        assertTrue(manager1.imageFile(entry)!!.delete())
+
+        val manager2 = SandboxedClipboardManager(filesDir = tempFolder.root)
+        assertTrue(manager2.clips.isEmpty())
+    }
+
+    @Test
+    fun testOrphanImageFilesCleanedOnLoad() {
+        val manager1 = SandboxedClipboardManager(filesDir = tempFolder.root)
+        val entry = manager1.addImageClipBytes(fakeImageBytes(seed = 3), "image/png")!!
+        kotlinx.coroutines.runBlocking { manager1.saveClipsToDiskAwait() }
+        val orphan = java.io.File(manager1.clipboardImagesDir, "orphan.png")
+        orphan.writeBytes(fakeImageBytes(seed = 99))
+        val staging = java.io.File(manager1.clipboardImagesDir, ".staging-dead.tmp")
+        staging.writeBytes(fakeImageBytes(seed = 98))
+
+        val manager2 = SandboxedClipboardManager(filesDir = tempFolder.root)
+        assertEquals(1, manager2.clips.size)
+        assertTrue(manager2.imageFile(manager2.clips[0])!!.exists())
+        assertFalse(orphan.exists())
+        assertFalse(staging.exists())
+        assertEquals(entry.id, manager2.clips[0].id)
+    }
+
+    @Test
+    fun testIdenticalImageBytesDedupeAndMoveToTop() {
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        val bytes = fakeImageBytes(seed = 4)
+        val first = manager.addImageClipBytes(bytes, "image/png", timestamp = 1_000L)!!
+        manager.addClip("some text")
+        assertEquals(2, manager.clips.size)
+        assertEquals("some text", manager.clips[0].text)
+
+        val again = manager.addImageClipBytes(bytes, "image/png", timestamp = 2_000L)!!
+        assertEquals(2, manager.clips.size)
+        assertEquals(first.id, again.id)
+        assertEquals(again.id, manager.clips[0].id)
+        assertEquals(2_000L, manager.clips[0].timestamp)
+        // Only one stored file for the deduped image.
+        val files = manager.clipboardImagesDir.listFiles()!!.filter { it.isFile }
+        assertEquals(1, files.size)
+    }
+
+    @Test
+    fun testSensitiveImageIsNeverStored() {
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        val entry = manager.addImageClipBytes(
+            fakeImageBytes(seed = 5),
+            "image/png",
+            isSensitive = true
+        )
+        assertNull(entry)
+        assertTrue(manager.clips.isEmpty())
+        val files = manager.clipboardImagesDir.listFiles()?.filter { it.isFile }.orEmpty()
+        assertTrue(files.isEmpty())
+    }
+
+    @Test
+    fun testNonImageMimeAndEmptyAndOversizeRejected() {
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        assertNull(manager.addImageClipBytes(fakeImageBytes(seed = 6), "text/plain"))
+        assertNull(manager.addImageClipBytes(ByteArray(0), "image/png"))
+
+        // Streaming generator avoids allocating a >15 MB array in the test.
+        val oversize = object : java.io.InputStream() {
+            private var remaining = ClipboardImageLogic.MAX_IMAGE_BYTES + 1
+            override fun read(): Int = if (remaining-- > 0) 0 else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (remaining <= 0) return -1
+                val count = minOf(len.toLong(), remaining).toInt()
+                remaining -= count
+                return count
+            }
+        }
+        assertNull(manager.addImageClip(oversize, "image/png"))
+        assertTrue(manager.clips.isEmpty())
+        val files = manager.clipboardImagesDir.listFiles()?.filter { it.isFile }.orEmpty()
+        assertTrue(files.isEmpty())
+    }
+
+    @Test
+    fun testUnpinnedImageCountBudgetEvictsOldestAndDeletesFile() {
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        var oldestFile: java.io.File? = null
+        for (i in 1..(ClipboardImageLogic.MAX_UNPINNED_IMAGES + 1)) {
+            val entry = manager.addImageClipBytes(
+                fakeImageBytes(seed = 100 + i),
+                "image/png",
+                timestamp = i.toLong(),
+                notifyQuickPaste = false
+            )!!
+            if (i == 1) oldestFile = manager.imageFile(entry)
+        }
+        val images = manager.clips.filter { it.isImage }
+        assertEquals(ClipboardImageLogic.MAX_UNPINNED_IMAGES, images.size)
+        assertFalse(oldestFile!!.exists())
+        // Newest survives.
+        assertEquals(
+            (ClipboardImageLogic.MAX_UNPINNED_IMAGES + 1).toLong(),
+            images.maxOf { it.timestamp }
+        )
+    }
+
+    @Test
+    fun testUnpinnedImageByteBudgetEvictsAndPinnedExempt() {
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        val pinned = manager.addImageClipBytes(
+            fakeImageBytes(seed = 201), "image/png",
+            timestamp = 1L, isPinned = true, notifyQuickPaste = false
+        )!!
+        val old = manager.addImageClipBytes(
+            fakeImageBytes(seed = 202), "image/png",
+            timestamp = 2L, notifyQuickPaste = false
+        )!!
+        // Inflate recorded sizes so the next add must evict by bytes
+        // without writing 50 MB in a unit test.
+        val huge = ClipboardImageLogic.MAX_UNPINNED_IMAGE_BYTES
+        val oldIndex = manager.clips.indexOfFirst { it.id == old.id }
+        manager.clips[oldIndex] = manager.clips[oldIndex].copy(sizeBytes = huge)
+        val oldFile = manager.imageFile(old)!!
+
+        val newest = manager.addImageClipBytes(
+            fakeImageBytes(seed = 203), "image/png",
+            timestamp = 3L, notifyQuickPaste = false
+        )!!
+
+        assertTrue(manager.clips.any { it.id == pinned.id })
+        assertTrue(manager.clips.any { it.id == newest.id })
+        assertFalse(manager.clips.any { it.id == old.id })
+        assertFalse(oldFile.exists())
+        assertTrue(manager.imageFile(pinned)!!.exists())
+    }
+
+    @Test
+    fun testDeleteAndClearDeleteImageFiles() {
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        val pinned = manager.addImageClipBytes(
+            fakeImageBytes(seed = 301), "image/png", isPinned = true, notifyQuickPaste = false
+        )!!
+        val unpinned = manager.addImageClipBytes(
+            fakeImageBytes(seed = 302), "image/png", notifyQuickPaste = false
+        )!!
+        val pinnedFile = manager.imageFile(pinned)!!
+        val unpinnedFile = manager.imageFile(unpinned)!!
+
+        manager.clearAllUnpinned()
+        assertEquals(1, manager.clips.size)
+        assertTrue(pinnedFile.exists())
+        assertFalse(unpinnedFile.exists())
+
+        manager.deleteClip(manager.clips[0])
+        assertTrue(manager.clips.isEmpty())
+        assertFalse(pinnedFile.exists())
+    }
+
+    @Test
+    fun testAutoDeletePurgesExpiredImageAndFileButKeepsPinned() {
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        val now = System.currentTimeMillis()
+        val expired = manager.addImageClipBytes(
+            fakeImageBytes(seed = 401), "image/png",
+            timestamp = now - (5 * 3600_000L), notifyQuickPaste = false
+        )!!
+        val pinnedExpired = manager.addImageClipBytes(
+            fakeImageBytes(seed = 402), "image/png",
+            timestamp = now - (5 * 3600_000L), isPinned = true, notifyQuickPaste = false
+        )!!
+        val expiredFile = manager.imageFile(expired)!!
+        val pinnedFile = manager.imageFile(pinnedExpired)!!
+
+        manager.purgeExpiredRecentClips(durationHours = 2)
+
+        assertEquals(1, manager.clips.size)
+        assertEquals(pinnedExpired.id, manager.clips[0].id)
+        assertFalse(expiredFile.exists())
+        assertTrue(pinnedFile.exists())
+    }
+
+    @Test
+    fun testScreenshotSourceAndPinImport() {
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        // importImage() is the suspending IO->Main wrapper around this same
+        // staging/commit path; it needs a Main dispatcher, so the JVM test
+        // exercises the synchronous core with screenshot source + pin.
+        val entry = manager.addImageClipBytes(
+            fakeImageBytes(seed = 501),
+            "image/png",
+            source = ClipboardEntrySource.SCREENSHOT,
+            isPinned = true,
+            notifyQuickPaste = false
+        )!!
+        assertTrue(entry.isImage)
+        assertTrue(entry.isPinned)
+        assertEquals(ClipboardEntrySource.SCREENSHOT, entry.source)
+        assertTrue(manager.imageFile(entry)!!.exists())
+    }
+
+    @Test
+    fun testImageAndTextCoexistUnderUnpinnedLimit() {
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        manager.addImageClipBytes(fakeImageBytes(seed = 601), "image/png", notifyQuickPaste = false)
+        for (i in 1..55) {
+            manager.addClip("Text clip $i", notifyQuickPaste = false)
+        }
+        assertEquals(50, manager.clips.count { !it.isPinned })
+    }
+}
