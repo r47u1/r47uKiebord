@@ -28,6 +28,9 @@ assets-src/*
 !assets-src/dictionaries/
 assets-src/dictionaries/*
 !assets-src/dictionaries/en_sample.combined
+!assets-src/dictionaries/bn.combined
+!assets-src/dictionaries/bn.combined.d/
+!assets-src/dictionaries/bn.combined.d/**
 assets-src/layouts/*.md
 *.dict
 !feature/ime/src/main/assets/dictionaries/*.dict

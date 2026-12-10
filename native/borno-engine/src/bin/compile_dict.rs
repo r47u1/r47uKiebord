@@ -39,6 +39,39 @@ fn main() {
     let out_dir = Path::new("../../feature/ime/src/main/assets/dictionaries");
     fs::create_dir_all(out_dir).expect("Failed to create out dir");
 
+    // bn.combined is ~12 MB and is stored split in bn.combined.d/part-*
+    // (the push tooling used to land it cannot carry a file that large).
+    // Reassemble it so the scan below picks it up like any other source.
+    let parts_dir = src_dir.join("bn.combined.d");
+    if parts_dir.is_dir() {
+        let mut parts: Vec<_> = fs::read_dir(&parts_dir)
+            .expect("Failed to read bn.combined.d")
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with("part-"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        parts.sort();
+        if !parts.is_empty() {
+            let mut assembled = Vec::new();
+            for part in &parts {
+                assembled.extend(fs::read(part).expect("Failed to read bn.combined part"));
+            }
+            let target = src_dir.join("bn.combined");
+            fs::write(&target, assembled).expect("Failed to write assembled bn.combined");
+            println!(
+                "Assembled {:?} from {} parts in {:?}",
+                target,
+                parts.len(),
+                parts_dir
+            );
+        }
+    }
+
     let mut count = 0;
     if let Ok(entries) = fs::read_dir(src_dir) {
         for entry in entries.flatten() {
