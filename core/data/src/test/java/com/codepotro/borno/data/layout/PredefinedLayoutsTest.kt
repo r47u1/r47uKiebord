@@ -135,12 +135,14 @@ class PredefinedLayoutsTest {
         assertEquals("bn_borno", layout.id)
         assertEquals(4, layout.rows.size)
 
-        // Bottom row: ?১২৩ | globe | অ | space | , | enter
+        // Bottom row: ?১২৩ | অ | space | , | enter
         // One punctuation key only: comma right of the spacebar, no danda
-        // main key and no comma key left of the spacebar. The অ key is the
-        // Desh-style script toggle (Bangla/English output).
+        // main key and no comma key left of the spacebar. No globe key:
+        // the অ key is the Desh-style script toggle (Bangla/English
+        // output), and its long-press opens the layout picker instead.
         val bottom = layout.rows[3].keys
-        assertEquals(6, bottom.size)
+        assertEquals(5, bottom.size)
+        assertTrue(bottom.none { it.type == KeyType.SWITCH_LANGUAGE })
         assertTrue(bottom.none { it.label == "।" })
         assertEquals(1, bottom.count { it.label == "," })
         // The removed key's width goes to the spacebar, keeping the row
@@ -152,40 +154,36 @@ class PredefinedLayoutsTest {
         assertEquals(1.5f, bottom[0].widthWeight, 0.01f)
         assertTrue(bottom[0].slidingInput)
 
-        assertEquals(KeyType.SWITCH_LANGUAGE, bottom[1].type)
-        assertEquals("globe", bottom[1].icon)
+        assertEquals("অ", bottom[1].label)
+        assertEquals("script_toggle", bottom[1].icon)
+        assertEquals(KeyType.CHARACTER, bottom[1].type)
         assertEquals(1.0f, bottom[1].widthWeight, 0.01f)
-        // Globe long-press is the language picker, so it carries no moreKeys.
+        // Long-press অ is the language picker, so it carries no moreKeys.
         assertTrue(bottom[1].moreKeys.isEmpty())
 
-        assertEquals("অ", bottom[2].label)
-        assertEquals("script_toggle", bottom[2].icon)
-        assertEquals(KeyType.CHARACTER, bottom[2].type)
-        assertEquals(1.0f, bottom[2].widthWeight, 0.01f)
-        assertTrue(bottom[2].moreKeys.isEmpty())
+        assertEquals(" ", bottom[2].label)
+        assertEquals(KeyType.SPACE, bottom[2].type)
+        assertEquals("space", bottom[2].icon)
+        // Globe key's width went to the spacebar.
+        assertEquals(5.0f, bottom[2].widthWeight, 0.01f)
 
-        assertEquals(" ", bottom[3].label)
-        assertEquals(KeyType.SPACE, bottom[3].type)
-        assertEquals("space", bottom[3].icon)
-        assertEquals(4.0f, bottom[3].widthWeight, 0.01f)
-
-        assertEquals(",", bottom[4].label)
+        assertEquals(",", bottom[3].label)
         assertEquals(KeyType.CHARACTER, bottom[4].type)
         assertEquals(1.0f, bottom[4].widthWeight, 0.01f)
         // Danda stays reachable from the comma long-press palette, second
         // after "." (the default item). Settings/one-handed follow the
         // comma key, as in every other layout, appended after the
         // punctuation so the palette order is otherwise unchanged.
-        assertEquals(9, bottom[4].moreKeysColumns)
+        assertEquals(9, bottom[3].moreKeysColumns)
         assertEquals(
             listOf(".", "।", ",", "?", "!", "#", ")", "(", "/", ";", "'", "@", ":", "-", "\"", "+", "%", "&", "ACTION_SETTINGS", "ACTION_ONE_HANDED"),
-            bottom[4].moreKeys
+            bottom[3].moreKeys
         )
 
-        assertEquals(KeyType.ACTION, bottom[5].type)
-        assertEquals("enter", bottom[5].icon)
-        assertEquals(1.5f, bottom[5].widthWeight, 0.01f)
-        assertEquals(listOf("ACTION_EMOJI"), bottom[5].moreKeys)
+        assertEquals(KeyType.ACTION, bottom[4].type)
+        assertEquals("enter", bottom[4].icon)
+        assertEquals(1.5f, bottom[4].widthWeight, 0.01f)
+        assertEquals(listOf("ACTION_EMOJI"), bottom[4].moreKeys)
 
         // Borno Phonetic only: Avro keeps its own (duplicated, not shared)
         // bottom-row definition unchanged.

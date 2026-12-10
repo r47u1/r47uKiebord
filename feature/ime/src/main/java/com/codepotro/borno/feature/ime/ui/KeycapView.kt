@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Mood
-import androidx.compose.material.icons.outlined.SpaceBar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -836,7 +835,9 @@ fun KeycapView(
                 )
             }
             KeyType.SPACE -> {
-                val spaceLabel = if (key.label.isEmpty()) "" else key.displayLabel(shiftState).ifBlank { "English" }
+                // Blank spacebar: only render a label if a layout explicitly
+                // sets a non-blank one; no layout name, no icon fallback.
+                val spaceLabel = key.displayLabel(shiftState).trim()
                 if (spaceLabel.isNotEmpty()) {
                     Text(
                         text = spaceLabel,
@@ -846,13 +847,6 @@ fun KeycapView(
                         fontFamily = KiebordTheme.fontFamily,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.SpaceBar,
-                        contentDescription = "Space",
-                        tint = foregroundColor,
-                        modifier = Modifier.size((22 * iconScaleFactor).coerceAtLeast(12f).dp)
                     )
                 }
             }

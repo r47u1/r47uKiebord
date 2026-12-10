@@ -239,7 +239,7 @@ fun CorrectionsSuggestionsScreen(
 
             SettingsToggleItem(
                 title = "Show অ Script Toggle Key",
-                subtitle = "Tap অ beside the spacebar to switch between Bangla and English output without changing layout",
+                subtitle = "Tap অ beside the spacebar to switch between Bangla and English output without changing layout. Long-press অ to pick another layout",
                 checked = preferences.showScriptToggleKey,
                 position = GroupPosition.MIDDLE,
                 onCheckedChange = onUpdateShowScriptToggleKey

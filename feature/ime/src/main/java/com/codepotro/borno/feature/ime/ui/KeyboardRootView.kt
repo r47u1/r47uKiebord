@@ -170,16 +170,9 @@ fun resolveEffectiveKey(
 ): KeyDef {
     return when {
         key.type == KeyType.SPACE && key.label.isBlank() -> {
-            if (displayLayout.id == PredefinedLayouts.NumberPadPassword.id || key.label.isEmpty()) {
-                if (key.label.isEmpty()) key else key.copy(label = "", commitText = key.commitText ?: " ")
-            } else {
-                val spaceLabel = if (displayLayout.isSymbolsLayout()) {
-                    "Space"
-                } else {
-                    displayLayout.displayName ?: PredefinedLayouts.displayName(displayLayout.id)
-                }
-                key.copy(label = spaceLabel)
-            }
+            // Blank spacebar: no layout-name label (e.g. "বর্ণ ফোনেটিক")
+            // on any layout, symbols pages included.
+            key.copy(label = "", commitText = key.commitText ?: " ")
         }
         key.type == KeyType.SWITCH_LANGUAGE && showEmojiKey -> key.copy(type = KeyType.EMOJI, icon = "emoji")
         isEmailField && isBottomRow && key.label == "," && !displayLayout.isSymbolsLayout() -> {
@@ -2262,7 +2255,11 @@ fun KeyboardRootView(
                                 onKeyPress = handleKeyPress,
                                 onKeyTap = handleKeyTapUnified,
                                 onKeyLongPress = { keyDef ->
-                                    if (keyDef.type == KeyType.SWITCH_LANGUAGE || keyDef.type == KeyType.EMOJI) {
+                                    if (keyDef.type == KeyType.SWITCH_LANGUAGE || keyDef.type == KeyType.EMOJI ||
+                                        keyDef.icon == "script_toggle"
+                                    ) {
+                                        // Long-press অ (Borno Phonetic has no globe
+                                        // key) opens the layout/language picker.
                                         isLanguagePickerOpen = true
                                         performHaptic(HapticFeedbackType.LongPress)
                                     } else {
@@ -3046,14 +3043,17 @@ fun KeyboardRootView(
             )
         }
 
-        // 6. Language Selection Modal Dialog (Long-press on globe key)
+        // 6. Language Selection Modal Dialog (long-press on globe key, or
+        // on the অ script toggle where there is no globe key)
         if (isLanguagePickerOpen) {
             val globeKeyCoords = run {
                 for (r in keyboardRows.indices) {
                     val row = keyboardRows[r]
                     for (c in row.keys.indices) {
                         val k = row.keys[c]
-                        if (k.type == KeyType.SWITCH_LANGUAGE || k.type == KeyType.EMOJI) {
+                        if (k.type == KeyType.SWITCH_LANGUAGE || k.type == KeyType.EMOJI ||
+                            k.icon == "script_toggle"
+                        ) {
                             return@run cellCoordinatesMap.get((r shl 16) or (c and 0xFFFF))
                         }
                     }
