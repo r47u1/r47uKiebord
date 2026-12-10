@@ -248,6 +248,8 @@ fun KeyboardRootView(
     defaultShowKeyPopups: Boolean = true,
     onKeyPopupsToggle: ((Boolean) -> Unit)? = null,
     showGlobeKey: Boolean = true,
+    phoneticEnglishMode: Boolean = false,
+    showScriptToggleKey: Boolean = true,
     showEmojiKey: Boolean = false,
     defaultShowEmojiRow: Boolean = false,
     recentEmojis: List<String> = emptyList(),
@@ -842,7 +844,7 @@ fun KeyboardRootView(
     val isMoreSymbolsLayout = displayLayout.isMoreSymbolsLayout()
     val baseAlphaLayout = if (isSymbolLayout) (if (isSlidingSymbolMode) layout else primaryAlphaLayout) else displayLayout
 
-    val keyboardRows: List<KeyRow> = remember(displayLayout, baseAlphaLayout, showNumberRow, extraRowOverrides, isShiftActive, isBornoEasyKarMode, bornoEasyTypedCluster, showGlobeKey) {
+    val keyboardRows: List<KeyRow> = remember(displayLayout, baseAlphaLayout, showNumberRow, extraRowOverrides, isShiftActive, isBornoEasyKarMode, bornoEasyTypedCluster, showGlobeKey, showScriptToggleKey) {
         val numberRow: List<KeyRow> = if (showNumberRow && !isNumberLayout && !isMoreSymbolsLayout) {
             val baseRow = displayLayout.numberRow
                 ?: (if (isSymbolLayout) baseAlphaLayout.numberRow else null)
@@ -871,13 +873,19 @@ fun KeyboardRootView(
             displayLayout.rows
         }
         val allRows = numberRow + extraRowsToRender + coreRowsToRender
-        if (!showGlobeKey) {
+        if (!showGlobeKey || !showScriptToggleKey) {
+            // Hidden bottom-row keys (globe / অ script toggle) give their
+            // width to the spacebar so the row total stays consistent.
+            val isHiddenKey = { key: KeyDef ->
+                (!showGlobeKey && key.type == KeyType.SWITCH_LANGUAGE) ||
+                    (!showScriptToggleKey && key.icon == "script_toggle")
+            }
             allRows.map { row ->
-                if (row.keys.any { it.type == KeyType.SWITCH_LANGUAGE }) {
-                    val removedWeight = row.keys.filter { it.type == KeyType.SWITCH_LANGUAGE }.sumOf { it.widthWeight.toDouble() }.toFloat()
+                if (row.keys.any(isHiddenKey)) {
+                    val removedWeight = row.keys.filter(isHiddenKey).sumOf { it.widthWeight.toDouble() }.toFloat()
                     val hasSpace = row.keys.any { it.type == KeyType.SPACE }
                     row.copy(
-                        keys = row.keys.filter { it.type != KeyType.SWITCH_LANGUAGE }.map { key ->
+                        keys = row.keys.filter { !isHiddenKey(it) }.map { key ->
                             if (hasSpace && key.type == KeyType.SPACE) {
                                 key.copy(widthWeight = key.widthWeight + removedWeight)
                             } else {
@@ -2247,6 +2255,7 @@ fun KeyboardRootView(
                                 longPressDelayMs = longPressDelayMs,
                                 longPressPrimaryShortcutsEnabled = longPressPrimaryShortcutsEnabled,
                                 longPressPrimaryShortcutsSecondary = longPressPrimaryShortcutsSecondary,
+                                phoneticEnglishMode = phoneticEnglishMode,
                                 modifier = Modifier
                                     .weight(effectiveKey.widthWeight)
                                     .fillMaxHeight(),
