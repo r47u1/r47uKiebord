@@ -54,12 +54,12 @@ class HardwareKeyMapperTest {
     }
 
     @Test
-    fun phoneticLayoutUsesAsciiCharsBanglaDigitsAndDari() {
+    fun phoneticLayoutUsesAsciiCharsBanglaDigitsAndComma() {
         val layout = PredefinedLayouts.BengaliBorno
         assertEquals("a", HardwareKeyMapper.mapKey(layout, input(KeyEvent.KEYCODE_A, 'A', 'a', capsLock = true), true, false, false))
         assertEquals("T", HardwareKeyMapper.mapKey(layout, input(KeyEvent.KEYCODE_T, 'T', 'T', shift = true), true, false, false))
         assertEquals("৫", HardwareKeyMapper.mapKey(layout, input(KeyEvent.KEYCODE_5, '5'), true, false, false))
-        assertEquals("।", HardwareKeyMapper.mapKey(layout, input(KeyEvent.KEYCODE_PERIOD, '.'), true, false, false))
+        assertEquals(",", HardwareKeyMapper.mapKey(layout, input(KeyEvent.KEYCODE_PERIOD, '.'), true, false, false))
         assertEquals(".", HardwareKeyMapper.mapKey(layout, input(KeyEvent.KEYCODE_PERIOD, '.'), true, false, true))
     }
 

@@ -89,6 +89,10 @@ data class KiebordPreferences(
 
     val autoDeleteRecentClips: Boolean = false,
     val autoDeleteRecentClipsDurationHours: Int = 24,
+    // Clipboard images: copied images are saved by default; showing recent
+    // screenshots is opt-in (needs photo permission, requested in settings).
+    val saveCopiedImages: Boolean = true,
+    val showRecentScreenshots: Boolean = false,
 
     // Layout-specific dynamic extra row overrides ("${layoutId}_${rowId}" -> Boolean)
     val extraRowOverrides: Map<String, Boolean> = emptyMap(),

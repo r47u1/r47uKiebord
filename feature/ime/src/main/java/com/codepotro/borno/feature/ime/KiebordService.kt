@@ -18,6 +18,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.provider.Settings
 import android.view.View
+import android.widget.Toast
 import android.view.Window
 import android.view.WindowManager
 import android.text.InputType
@@ -49,7 +50,11 @@ import com.codepotro.borno.data.dictionary.UserDictionaryRepository
 import com.codepotro.borno.data.langpack.LanguagePackRepository
 import com.codepotro.borno.data.layout.LayoutRepository
 import com.codepotro.borno.data.layout.PredefinedLayouts
+import com.codepotro.borno.feature.ime.clipboard.ClipboardEntry
+import com.codepotro.borno.feature.ime.clipboard.ClipboardEntrySource
+import com.codepotro.borno.feature.ime.clipboard.ImageCommitHelper
 import com.codepotro.borno.feature.ime.clipboard.SandboxedClipboardManager
+import com.codepotro.borno.feature.ime.clipboard.ScreenshotItem
 import com.codepotro.borno.feature.ime.gesture.CrossLanguageGestureDecoder
 import com.codepotro.borno.feature.ime.gesture.KeyCentroid
 import com.codepotro.borno.feature.ime.hardware.HardwareImeHost
@@ -528,6 +533,10 @@ class KiebordService : InputMethodService() {
                     enabled = prefs.autoDeleteRecentClips,
                     durationHours = prefs.autoDeleteRecentClipsDurationHours
                 )
+                clipboardManager.updateImagePolicy(
+                    saveCopiedImages = prefs.saveCopiedImages,
+                    showRecentScreenshots = prefs.showRecentScreenshots
+                )
                 (transliterationManager as? GenericTransliterationManager)?.isAutoCorrectEnabled = prefs.phoneticAutoCorrect
                 val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
                 colorScheme = com.codepotro.borno.theme.ThemeRepository.getInstance(this@KiebordService).getColorScheme(prefs.theme, this@KiebordService, isDark = isDark)
@@ -843,6 +852,14 @@ class KiebordService : InputMethodService() {
                     deletionUndoAvailability = deletionUndoAvailabilityState,
                     onUndoDeletion = { handleUndoDeletion() },
                     onRedoDeletion = { handleRedoDeletion() },
+                    onPasteImageClip = ::pasteImageClip,
+                    onShareImageClip = ::shareImageClip,
+                    onPasteScreenshot = ::pasteScreenshot,
+                    onPinScreenshot = ::pinScreenshot,
+                    onShareScreenshot = ::shareScreenshot,
+                    editorAcceptsImages = ImageCommitHelper.canEditorAcceptAnyImage(
+                        currentEditorInfoState ?: currentInputEditorInfo
+                    ),
                     onGestureCommit = ::handleGestureCommit,
                     onGestureLivePredict = ::predictLiveGestureCandidate,
                     gestureTypingEnabled = preferencesState.gestureTypingEnabled && activeLayout.isQwertyBased(),
@@ -1589,6 +1606,85 @@ class KiebordService : InputMethodService() {
             }
             startActivity(intent)
         } catch (_: Exception) {}
+    }
+
+    private fun pasteImageClip(entry: ClipboardEntry) {
+        val file = clipboardManager.imageFile(entry)
+        finishComposing()
+        lastGestureCommittedWord = ""
+        isGestureAlternativeActive = false
+        if (file == null) {
+            Toast.makeText(this, "That image is no longer available", Toast.LENGTH_SHORT).show()
+            return
+        }
+        serviceScope.launch {
+            ImageCommitHelper.commitImageFile(
+                context = this@KiebordService,
+                inputConnectionProvider = { currentInputConnection },
+                editorInfoProvider = { currentInputEditorInfo ?: currentEditorInfoState },
+                file = file,
+                mimeType = entry.mimeType ?: "image/png",
+                label = "Image",
+                markSelfCopied = { uri -> clipboardManager.markSelfCopiedImageUri(uri) }
+            )
+            updateSuggestions()
+        }
+    }
+
+    private fun shareImageClip(entry: ClipboardEntry) {
+        val file = clipboardManager.imageFile(entry) ?: return
+        ImageCommitHelper.shareImageFile(
+            context = this,
+            file = file,
+            mimeType = entry.mimeType ?: "image/png",
+            label = "Share image"
+        )
+    }
+
+    private fun pasteScreenshot(screenshot: ScreenshotItem) {
+        finishComposing()
+        lastGestureCommittedWord = ""
+        isGestureAlternativeActive = false
+        serviceScope.launch {
+            ImageCommitHelper.commitImageUri(
+                context = this@KiebordService,
+                inputConnectionProvider = { currentInputConnection },
+                editorInfoProvider = { currentInputEditorInfo ?: currentEditorInfoState },
+                uri = screenshot.uri,
+                mimeType = screenshot.mimeType,
+                label = "Screenshot",
+                nameHint = "screenshot-${screenshot.mediaStoreId}-${screenshot.dateAddedSeconds}",
+                markSelfCopied = { uri -> clipboardManager.markSelfCopiedImageUri(uri) }
+            )
+            updateSuggestions()
+        }
+    }
+
+    private fun pinScreenshot(screenshot: ScreenshotItem) {
+        serviceScope.launch {
+            // Pinning is the one place screenshot bytes are copied into
+            // private clipboard storage, so the pin survives gallery edits.
+            val entry = clipboardManager.importImage(
+                openStream = { contentResolver.openInputStream(screenshot.uri) },
+                mimeType = screenshot.mimeType,
+                source = ClipboardEntrySource.SCREENSHOT,
+                isPinned = true
+            )
+            Toast.makeText(
+                this@KiebordService,
+                if (entry != null) "Screenshot pinned to clipboard" else "Couldn't pin that screenshot",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun shareScreenshot(screenshot: ScreenshotItem) {
+        ImageCommitHelper.shareImageUri(
+            context = this,
+            uri = screenshot.uri,
+            mimeType = screenshot.mimeType,
+            label = "Share screenshot"
+        )
     }
 
     fun openClipboardSettings() {
@@ -3926,9 +4022,50 @@ class KiebordService : InputMethodService() {
                 selectionCursor = null
                 finishComposing()
                 lastGestureCommittedWord = ""
-                val sysClip = (getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
-                    ?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
-                val textToPaste = sysClip ?: clipboardManager.clips.firstOrNull()?.text
+                val systemClipboard = getSystemService(Context.CLIPBOARD_SERVICE)
+                    as? android.content.ClipboardManager
+                val primaryClip = systemClipboard?.primaryClip
+                val imageItem = primaryClip?.let { clip ->
+                    val description = systemClipboard.primaryClipDescription
+                    if (description?.hasMimeType("image/*") == true) {
+                        (0 until clip.itemCount)
+                            .firstNotNullOfOrNull { clip.getItemAt(it)?.uri }
+                    } else {
+                        null
+                    }
+                }
+                if (imageItem != null) {
+                    val mimeType = systemClipboard.primaryClipDescription
+                        ?.filterMimeTypes("image/*")?.firstOrNull() ?: "image/png"
+                    serviceScope.launch {
+                        val result = ImageCommitHelper.commitImageUri(
+                            context = this@KiebordService,
+                            inputConnectionProvider = { currentInputConnection },
+                            editorInfoProvider = {
+                                currentInputEditorInfo ?: currentEditorInfoState
+                            },
+                            uri = imageItem,
+                            mimeType = mimeType,
+                            label = "Image",
+                            nameHint = "clipboard-image",
+                            markSelfCopied = { uri ->
+                                clipboardManager.markSelfCopiedImageUri(uri)
+                            }
+                        )
+                        if (result == ImageCommitHelper.CommitResult.FAILED) {
+                            // Let the editor read the system clip itself.
+                            currentInputConnection
+                                ?.performContextMenuAction(android.R.id.paste)
+                        }
+                        updateSuggestions()
+                    }
+                    return true
+                }
+                val sysClip = primaryClip?.getItemAt(0)
+                    ?.takeIf { it.uri == null }
+                    ?.coerceToText(this)?.toString()
+                val textToPaste = sysClip
+                    ?: clipboardManager.clips.firstOrNull { !it.isImage }?.text
                 if (!textToPaste.isNullOrEmpty()) {
                     ic.commitText(textToPaste, 1)
                     finishComposing()

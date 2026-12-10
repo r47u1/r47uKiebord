@@ -3,8 +3,13 @@ package com.codepotro.borno.kiebord.ui.settings
 import android.content.ClipData
 import android.content.ClipboardManager as AndroidClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -13,6 +18,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +36,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
@@ -46,6 +54,7 @@ import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
@@ -78,6 +87,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,6 +96,11 @@ import androidx.compose.ui.unit.sp
 import com.codepotro.borno.data.prefs.KiebordPreferences
 import com.codepotro.borno.data.prefs.KiebordPreferencesRepository
 import com.codepotro.borno.feature.ime.clipboard.ClipboardEntry
+import com.codepotro.borno.feature.ime.clipboard.ImageCommitHelper
+import com.codepotro.borno.feature.ime.clipboard.RecentScreenshotsRepository
+import com.codepotro.borno.feature.ime.clipboard.ScreenshotPermissionState
+import com.codepotro.borno.feature.ime.ui.clipboard.rememberFileThumbnail
+import java.io.File
 import com.codepotro.borno.feature.ime.clipboard.SandboxedClipboardManager
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -112,6 +127,37 @@ fun ClipboardSettingsScreen(
     val preferencesState by preferencesRepo.preferencesFlow.collectAsState(
         initial = preferences ?: preferencesRepo.getInitialPreferences()
     )
+
+    val saveCopiedImages = preferences?.saveCopiedImages ?: preferencesState.saveCopiedImages
+    val showRecentScreenshots = preferences?.showRecentScreenshots ?: preferencesState.showRecentScreenshots
+    var screenshotPermissionState by remember {
+        mutableStateOf(RecentScreenshotsRepository.permissionState(context))
+    }
+    // Photo permission is requested here, from an Activity — never cold
+    // from the keyboard. The panel only deep-links back to this screen.
+    val photoPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        screenshotPermissionState = RecentScreenshotsRepository.permissionState(context)
+    }
+
+    fun setSaveCopiedImages(enabled: Boolean) {
+        scope.launch { preferencesRepo.updateSaveCopiedImages(enabled) }
+        clipboardManager.updateImagePolicy(enabled, showRecentScreenshots)
+    }
+
+    fun setShowRecentScreenshots(enabled: Boolean) {
+        scope.launch { preferencesRepo.updateShowRecentScreenshots(enabled) }
+        clipboardManager.updateImagePolicy(saveCopiedImages, enabled)
+        if (enabled &&
+            RecentScreenshotsRepository.permissionState(context) ==
+            ScreenshotPermissionState.DENIED
+        ) {
+            photoPermissionLauncher.launch(
+                RecentScreenshotsRepository.permissionsToRequest()
+            )
+        }
+    }
 
     val autoDeleteEnabled = preferences?.autoDeleteRecentClips ?: preferencesState.autoDeleteRecentClips
     val durationHours = preferences?.autoDeleteRecentClipsDurationHours ?: preferencesState.autoDeleteRecentClipsDurationHours
@@ -146,6 +192,7 @@ fun ClipboardSettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -325,6 +372,131 @@ fun ClipboardSettingsScreen(
                 }
             }
         }
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp)),
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = colors.cardBackground),
+            border = BorderStroke(1.dp, colors.cardBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.Image,
+                        contentDescription = null,
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Images",
+                        color = colors.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                ClipboardSettingsSwitchRow(
+                    title = "Save copied images",
+                    subtitle = "Images you copy are kept in clipboard history so you can paste them again. Sensitive clips are never saved.",
+                    checked = saveCopiedImages,
+                    colors = colors,
+                    onCheckedChange = { setSaveCopiedImages(it) }
+                )
+
+                HorizontalDivider(color = colors.divider, thickness = 0.5.dp)
+
+                ClipboardSettingsSwitchRow(
+                    title = "Show recent screenshots",
+                    subtitle = "Show your latest screenshots in the clipboard panel. Needs photo access; screenshots stay in your gallery until you pin one.",
+                    checked = showRecentScreenshots,
+                    colors = colors,
+                    onCheckedChange = { setShowRecentScreenshots(it) }
+                )
+
+                if (showRecentScreenshots) {
+                    when (screenshotPermissionState) {
+                        ScreenshotPermissionState.GRANTED -> {
+                            Text(
+                                text = "Photo access allowed. You can revoke it any time in system settings.",
+                                color = colors.textSecondary,
+                                fontSize = 12.5.sp,
+                                lineHeight = 16.sp
+                            )
+                        }
+                        ScreenshotPermissionState.PARTIAL -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Limited photo access: only selected photos can appear. Allow full access to see all recent screenshots.",
+                                    color = colors.textSecondary,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 16.sp
+                                )
+                                Button(
+                                    onClick = {
+                                        photoPermissionLauncher.launch(
+                                            RecentScreenshotsRepository.permissionsToRequest()
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colors.accent,
+                                        contentColor = Color.White
+                                    )
+                                ) {
+                                    Text(text = "Manage photo access", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                        ScreenshotPermissionState.DENIED -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Photo access is off, so screenshots can't be shown yet.",
+                                    color = colors.textSecondary,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 16.sp
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            photoPermissionLauncher.launch(
+                                                RecentScreenshotsRepository.permissionsToRequest()
+                                            )
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = colors.accent,
+                                            contentColor = Color.White
+                                        )
+                                    ) {
+                                        Text(text = "Allow photo access", fontWeight = FontWeight.SemiBold)
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            try {
+                                                context.startActivity(
+                                                    Intent(
+                                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                        Uri.fromParts("package", context.packageName, null)
+                                                    )
+                                                )
+                                            } catch (_: Exception) {}
+                                        }
+                                    ) {
+                                        Text(text = "App settings", color = colors.accent)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -356,7 +528,34 @@ fun ClipboardManagerScreen(
     val searchedClips = if (searchQuery.isBlank()) {
         allClips.toList()
     } else {
-        allClips.filter { it.text.contains(searchQuery, ignoreCase = true) }
+        allClips.filter { entry ->
+            entry.text.contains(searchQuery, ignoreCase = true) ||
+                (entry.isImage && (
+                    "image".contains(searchQuery, ignoreCase = true) ||
+                        entry.mimeType?.contains(searchQuery, ignoreCase = true) == true
+                    ))
+        }
+    }
+
+    fun copyEntryToSystemClipboard(entry: ClipboardEntry) {
+        if (entry.isImage) {
+            val file = clipboardManager.imageFile(entry)
+            val copied = file != null && ImageCommitHelper.copyImageFileToSystemClipboard(
+                context = context,
+                file = file,
+                label = "Image",
+                markSelfCopied = { uri -> clipboardManager.markSelfCopiedImageUri(uri) }
+            )
+            Toast.makeText(
+                context,
+                if (copied) "Image copied to clipboard" else "That image is no longer available",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as AndroidClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Kiebord", entry.text))
+            Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+        }
     }
 
     val filteredClips = when (currentFilter) {
@@ -543,13 +742,12 @@ fun ClipboardManagerScreen(
                                                 selectedIds + entry.id
                                             }
                                         } else {
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as AndroidClipboardManager
-                                            cm.setPrimaryClip(ClipData.newPlainText("Kiebord", entry.text))
-                                            Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                            copyEntryToSystemClipboard(entry)
                                         }
                                     },
                                     onTogglePin = { clipboardManager.togglePin(entry) },
-                                    onDelete = { clipboardManager.deleteClip(entry) }
+                                    onDelete = { clipboardManager.deleteClip(entry) },
+                                    imageFile = clipboardManager.imageFile(entry)
                                 )
                             }
                         }
@@ -591,13 +789,12 @@ fun ClipboardManagerScreen(
                                                 selectedIds + entry.id
                                             }
                                         } else {
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as AndroidClipboardManager
-                                            cm.setPrimaryClip(ClipData.newPlainText("Kiebord", entry.text))
-                                            Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                            copyEntryToSystemClipboard(entry)
                                         }
                                     },
                                     onTogglePin = { clipboardManager.togglePin(entry) },
-                                    onDelete = { clipboardManager.deleteClip(entry) }
+                                    onDelete = { clipboardManager.deleteClip(entry) },
+                                    imageFile = clipboardManager.imageFile(entry)
                                 )
                             }
                         }
@@ -629,13 +826,12 @@ fun ClipboardManagerScreen(
                                             selectedIds + entry.id
                                         }
                                     } else {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as AndroidClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("Kiebord", entry.text))
-                                        Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                        copyEntryToSystemClipboard(entry)
                                     }
                                 },
                                 onTogglePin = { clipboardManager.togglePin(entry) },
-                                onDelete = { clipboardManager.deleteClip(entry) }
+                                onDelete = { clipboardManager.deleteClip(entry) },
+                                imageFile = clipboardManager.imageFile(entry)
                             )
                         }
                     }
@@ -942,7 +1138,8 @@ private fun SettingsClipCard(
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    imageFile: File? = null
 ) {
     Box(
         modifier = modifier
@@ -1046,14 +1243,59 @@ private fun SettingsClipCard(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            Text(
-                text = entry.text,
-                color = colors.textPrimary,
-                fontSize = 13.5.sp,
-                lineHeight = 18.5.sp,
-                maxLines = 6,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (entry.isImage) {
+                val thumbnail by rememberFileThumbnail(imageFile, targetPx = 360)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.iconBackground),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val bitmap = thumbnail
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = "Clipboard image",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = buildString {
+                        append("Image")
+                        entry.mimeType?.substringAfter('/')?.uppercase()?.let {
+                            append(" · ").append(it)
+                        }
+                        if (entry.width > 0 && entry.height > 0) {
+                            append(" · ").append(entry.width).append("×").append(entry.height)
+                        }
+                    },
+                    color = colors.textPrimary,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    text = entry.text,
+                    color = colors.textPrimary,
+                    fontSize = 13.5.sp,
+                    lineHeight = 18.5.sp,
+                    maxLines = 6,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -1083,5 +1325,51 @@ private fun formatRelativeTime(timestamp: Long): String {
             val sdf = java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault())
             sdf.format(java.util.Date(timestamp))
         }
+    }
+}
+
+@Composable
+private fun ClipboardSettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    colors: SettingsColors,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        ) {
+            Text(
+                text = title,
+                color = colors.textPrimary,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = colors.textSecondary,
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp
+            )
+        }
+
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = colors.accent,
+                uncheckedThumbColor = colors.textSecondary,
+                uncheckedTrackColor = colors.iconBackground
+            )
+        )
     }
 }

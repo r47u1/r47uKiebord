@@ -111,7 +111,11 @@ import com.codepotro.borno.common.model.KeyType
 import com.codepotro.borno.common.model.KeyboardLayoutDef
 import com.codepotro.borno.common.model.ShiftState
 import com.codepotro.borno.data.layout.PredefinedLayouts
+import com.codepotro.borno.feature.ime.clipboard.ClipboardEntry
+import com.codepotro.borno.feature.ime.clipboard.RecentScreenshotsRepository
 import com.codepotro.borno.feature.ime.clipboard.SandboxedClipboardManager
+import com.codepotro.borno.feature.ime.clipboard.ScreenshotItem
+import com.codepotro.borno.feature.ime.clipboard.ScreenshotPermissionState
 import com.codepotro.borno.feature.ime.gesture.KeyCentroid
 import com.codepotro.borno.feature.ime.ui.clipboard.ClipboardPanelView
 import com.codepotro.borno.feature.ime.ui.emoji.EmojiPanelView
@@ -213,6 +217,13 @@ fun KeyboardRootView(
     deletionUndoAvailability: DeletionUndoAvailability? = null,
     onUndoDeletion: () -> Unit = {},
     onRedoDeletion: () -> Unit = {},
+    // Clipboard images / recent screenshots (wired by KiebordService).
+    onPasteImageClip: (ClipboardEntry) -> Unit = {},
+    onShareImageClip: (ClipboardEntry) -> Unit = {},
+    onPasteScreenshot: (ScreenshotItem) -> Unit = {},
+    onPinScreenshot: (ScreenshotItem) -> Unit = {},
+    onShareScreenshot: (ScreenshotItem) -> Unit = {},
+    editorAcceptsImages: Boolean? = null,
     onGestureCommit: (List<Offset>, List<KeyCentroid>, Float) -> Unit = { _, _, _ -> },
     onGestureLivePredict: ((List<Offset>, List<KeyCentroid>, Float) -> String?)? = null,
     initialRowHeight: Dp? = null,
@@ -709,6 +720,29 @@ fun KeyboardRootView(
     LaunchedEffect(isClipboardOpen) {
         if (isClipboardOpen) {
             clipboardManager?.syncFromSystemClipboard(context)
+        }
+    }
+
+    // Recent screenshots are queried fresh each time the panel opens (only
+    // when the user opted in); permission is never requested from here.
+    var recentScreenshots by remember { mutableStateOf<List<ScreenshotItem>>(emptyList()) }
+    var screenshotPermissionState by remember {
+        mutableStateOf(ScreenshotPermissionState.DENIED)
+    }
+    val showRecentScreenshots = clipboardManager?.showRecentScreenshotsEnabled == true
+    LaunchedEffect(isClipboardOpen, showRecentScreenshots) {
+        if (isClipboardOpen && showRecentScreenshots) {
+            screenshotPermissionState =
+                RecentScreenshotsRepository.permissionState(context)
+            recentScreenshots = if (
+                screenshotPermissionState == ScreenshotPermissionState.DENIED
+            ) {
+                emptyList()
+            } else {
+                RecentScreenshotsRepository.queryRecentScreenshots(context)
+            }
+        } else if (!showRecentScreenshots) {
+            recentScreenshots = emptyList()
         }
     }
 
@@ -1264,9 +1298,14 @@ fun KeyboardRootView(
             ClipboardPanelView(
                 clips = clipboardManager?.clips ?: emptyList(),
                 onClipClick = { clip ->
-                    onPasteClip(clip.text)
-                    clipboardManager?.clearQuickPaste()
-                    undoActionPillState = UndoRedoPillState.CanUndo(text = clip.text, isPaste = true)
+                    if (clip.isImage) {
+                        onPasteImageClip(clip)
+                        clipboardManager?.clearQuickPaste()
+                    } else {
+                        onPasteClip(clip.text)
+                        clipboardManager?.clearQuickPaste()
+                        undoActionPillState = UndoRedoPillState.CanUndo(text = clip.text, isPaste = true)
+                    }
                 },
                 onTogglePin = { clip -> clipboardManager?.togglePin(clip) },
                 onDeleteClip = { clip -> clipboardManager?.deleteClip(clip) },
@@ -1278,7 +1317,16 @@ fun KeyboardRootView(
                 onClose = { isClipboardOpen = false },
                 height = toolbarHeight + keyboardContentHeight,
                 modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset),
-                onSyncRequest = { clipboardManager?.syncFromSystemClipboard(context) }
+                onSyncRequest = { clipboardManager?.syncFromSystemClipboard(context) },
+                imageFileForEntry = { clip -> clipboardManager?.imageFile(clip) },
+                onShareClip = { clip -> onShareImageClip(clip) },
+                editorAcceptsImages = editorAcceptsImages,
+                screenshotsEnabled = showRecentScreenshots,
+                screenshots = recentScreenshots,
+                screenshotPermissionState = screenshotPermissionState,
+                onScreenshotClick = { screenshot -> onPasteScreenshot(screenshot) },
+                onPinScreenshot = { screenshot -> onPinScreenshot(screenshot) },
+                onShareScreenshot = { screenshot -> onShareScreenshot(screenshot) }
             )
         } else if (isEmojiOpen) {
             EmojiPanelView(
@@ -1505,16 +1553,27 @@ fun KeyboardRootView(
                             // SHOW ONLY ONE PILL AT A TIME (never beside each other)
                             if (quickPasteClip != null) {
                                 val textToPaste = quickPasteClip.text
-                                val ellipsized = if (textToPaste.length > 20) textToPaste.take(20) + "…" else textToPaste
+                                val ellipsized = if (quickPasteClip.isImage) {
+                                    "Image"
+                                } else if (textToPaste.length > 20) {
+                                    textToPaste.take(20) + "…"
+                                } else {
+                                    textToPaste
+                                }
                                 Row(
                                     modifier = Modifier
                                         .height(pillHeight)
                                         .clip(CircleShape)
                                         .background(colorScheme.keyBackground)
                                         .clickable {
-                                            onPasteClip(textToPaste)
-                                            clipboardManager?.clearQuickPaste()
-                                            undoActionPillState = UndoRedoPillState.CanUndo(text = textToPaste, isPaste = true)
+                                            if (quickPasteClip.isImage) {
+                                                onPasteImageClip(quickPasteClip)
+                                                clipboardManager?.clearQuickPaste()
+                                            } else {
+                                                onPasteClip(textToPaste)
+                                                clipboardManager?.clearQuickPaste()
+                                                undoActionPillState = UndoRedoPillState.CanUndo(text = textToPaste, isPaste = true)
+                                            }
                                         }
                                         .padding(horizontal = pillPaddingH),
                                     verticalAlignment = Alignment.CenterVertically,
