@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Clipboard history (text and images) is private, device-local data and is
+  never included in Auto Backup. Everything else keeps the default
+  include-all behaviour.
+-->
+<full-backup-content>
+    <exclude domain="file" path="kiebord_clipboard_v1.json" />
+    <exclude domain="file" path="kiebord_clipboard_v1.tmp" />
+    <exclude domain="file" path="clipboard_images/" />
+</full-backup-content>
