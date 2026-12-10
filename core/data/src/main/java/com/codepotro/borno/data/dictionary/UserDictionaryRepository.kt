@@ -496,6 +496,9 @@ class UserDictionaryRepository internal constructor(
                 if (content.isBlank()) return@launch
 
                 val root = JSONObject(content)
+                // Loading is asynchronous: anything already recorded in memory before
+                // this completes is fresher than the file, so loaded entries are only
+                // added where absent (putIfAbsent) and never clobber live counts/times.
                 // Entries without a stored timestamp (version-1 files) are treated as
                 // just used, so existing learned words keep their ranking once and then
                 // decay normally from there instead of dropping abruptly on upgrade.
@@ -510,8 +513,8 @@ class UserDictionaryRepository internal constructor(
                         val word = keys.next()
                         val count = wordsObj.optInt(word, 0)
                         if (word.length >= MIN_LEARN_LENGTH && count >= MIN_LEARN_OCCURRENCES) {
-                            wordFrequencies[word] = count
-                            wordLastUsed[word] = wordTimesObj?.optLong(word, loadTime) ?: loadTime
+                            wordFrequencies.putIfAbsent(word, count)
+                            wordLastUsed.putIfAbsent(word, wordTimesObj?.optLong(word, loadTime) ?: loadTime)
                         }
                     }
                 }
@@ -527,20 +530,20 @@ class UserDictionaryRepository internal constructor(
                         val subObj = bigramsObj.optJSONObject(prev)
                         val subTimesObj = bigramTimesObj?.optJSONObject(prev)
                         if (subObj != null) {
-                            val nextMap = ConcurrentHashMap<String, Int>()
-                            val nextTimes = ConcurrentHashMap<String, Long>()
+                            val nextMap = bigramFrequencies.computeIfAbsent(prev) { ConcurrentHashMap() }
+                            val nextTimes = bigramLastUsed.computeIfAbsent(prev) { ConcurrentHashMap() }
                             val nextKeys = subObj.keys()
                             while (nextKeys.hasNext()) {
                                 val next = nextKeys.next()
                                 val count = subObj.optInt(next, 0)
                                 if (next.length >= MIN_LEARN_LENGTH && count >= MIN_LEARN_OCCURRENCES) {
-                                    nextMap[next] = count
-                                    nextTimes[next] = subTimesObj?.optLong(next, loadTime) ?: loadTime
+                                    nextMap.putIfAbsent(next, count)
+                                    nextTimes.putIfAbsent(next, subTimesObj?.optLong(next, loadTime) ?: loadTime)
                                 }
                             }
-                            if (nextMap.isNotEmpty()) {
-                                bigramFrequencies[prev] = nextMap
-                                bigramLastUsed[prev] = nextTimes
+                            if (nextMap.isEmpty()) {
+                                bigramFrequencies.remove(prev, nextMap)
+                                bigramLastUsed.remove(prev, nextTimes)
                             }
                         }
                     }
@@ -555,8 +558,8 @@ class UserDictionaryRepository internal constructor(
                         val word = keys.next()
                         val count = gesturesObj.optInt(word, 0)
                         if (word.length >= MIN_LEARN_LENGTH && count >= MIN_LEARN_OCCURRENCES) {
-                            gestureWords[word] = count
-                            gestureLastUsed[word] = gestureTimesObj?.optLong(word, loadTime) ?: loadTime
+                            gestureWords.putIfAbsent(word, count)
+                            gestureLastUsed.putIfAbsent(word, gestureTimesObj?.optLong(word, loadTime) ?: loadTime)
                         }
                     }
                 }
