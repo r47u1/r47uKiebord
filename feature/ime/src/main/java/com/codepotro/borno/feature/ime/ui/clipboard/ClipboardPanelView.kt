@@ -1,6 +1,7 @@
 package com.codepotro.borno.feature.ime.ui.clipboard
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +37,8 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,8 +52,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +64,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codepotro.borno.feature.ime.clipboard.ClipboardEntry
+import com.codepotro.borno.feature.ime.clipboard.ScreenshotItem
+import com.codepotro.borno.feature.ime.clipboard.ScreenshotPermissionState
+import java.io.File
 import com.codepotro.borno.theme.KiebordTheme
 import com.codepotro.borno.theme.ThemeColorUtils
 
@@ -78,7 +87,18 @@ fun ClipboardPanelView(
     onClose: () -> Unit,
     height: Dp,
     modifier: Modifier = Modifier,
-    onSyncRequest: (() -> Unit)? = null
+    onSyncRequest: (() -> Unit)? = null,
+    // Image clips / recent screenshots. All optional so existing callers and
+    // previews keep working; the keyboard wires them in KeyboardRootView.
+    imageFileForEntry: (ClipboardEntry) -> File? = { null },
+    onShareClip: (ClipboardEntry) -> Unit = {},
+    editorAcceptsImages: Boolean? = null,
+    screenshotsEnabled: Boolean = false,
+    screenshots: List<ScreenshotItem> = emptyList(),
+    screenshotPermissionState: ScreenshotPermissionState = ScreenshotPermissionState.DENIED,
+    onScreenshotClick: (ScreenshotItem) -> Unit = {},
+    onPinScreenshot: (ScreenshotItem) -> Unit = {},
+    onShareScreenshot: (ScreenshotItem) -> Unit = {}
 ) {
     LaunchedEffect(Unit) {
         onSyncRequest?.invoke()
@@ -87,6 +107,11 @@ fun ClipboardPanelView(
     val colorScheme = KiebordTheme.colorScheme
     var currentFilter by remember { mutableStateOf(ClipboardFilter.ALL) }
     var previewEntry by remember { mutableStateOf<ClipboardEntry?>(null) }
+    var previewScreenshot by remember { mutableStateOf<ScreenshotItem?>(null) }
+
+    val screenshotsSectionVisible = currentFilter == ClipboardFilter.ALL && screenshotsEnabled
+    val hasScreenshotsContent = screenshotsSectionVisible &&
+        (screenshots.isNotEmpty() || screenshotPermissionState != ScreenshotPermissionState.GRANTED)
 
     val pinnedClips = clips.filter { it.isPinned }
     val recentClips = clips.filter { !it.isPinned }
@@ -245,7 +270,7 @@ fun ClipboardPanelView(
             Spacer(modifier = Modifier.height(4.dp))
 
             // 2. Main Content: 2-column Staggered Grid (Recent above Pinned)
-            if (clips.isEmpty()) {
+            if (clips.isEmpty() && !hasScreenshotsContent) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -253,7 +278,7 @@ fun ClipboardPanelView(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Copied text will appear here",
+                        text = "Copied text and images will appear here",
                         color = colorScheme.keyForeground.copy(alpha = 0.5f),
                         fontSize = 14.sp
                     )
@@ -296,8 +321,52 @@ fun ClipboardPanelView(
                                 onClick = { onClipClick(entry) },
                                 onLongClick = { previewEntry = entry },
                                 onTogglePin = { onTogglePin(entry) },
-                                isCompact = isCompact
+                                isCompact = isCompact,
+                                imageFile = imageFileForEntry(entry),
+                                editorAcceptsImages = editorAcceptsImages
                             )
+                        }
+                    }
+
+                    // Recent screenshots (referenced from MediaStore, not copied)
+                    if (hasScreenshotsContent) {
+                        item(span = StaggeredGridItemSpan.FullLine) {
+                            Text(
+                                text = "Recent screenshots",
+                                color = colorScheme.keyForeground.copy(alpha = 0.6f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp)
+                            )
+                        }
+                        if (screenshotPermissionState == ScreenshotPermissionState.DENIED) {
+                            item(span = StaggeredGridItemSpan.FullLine) {
+                                EnableScreenshotsCard(
+                                    onOpenSettings = onOpenSettings,
+                                    isCompact = isCompact
+                                )
+                            }
+                        } else {
+                            if (screenshotPermissionState == ScreenshotPermissionState.PARTIAL) {
+                                item(span = StaggeredGridItemSpan.FullLine) {
+                                    Text(
+                                        text = "Showing selected photos only — manage access in Clipboard settings",
+                                        color = colorScheme.keyForeground.copy(alpha = 0.55f),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
+                                    )
+                                }
+                            }
+                            items(screenshots, key = { "screenshot-${it.mediaStoreId}" }) { screenshot ->
+                                ScreenshotCard(
+                                    screenshot = screenshot,
+                                    onClick = { onScreenshotClick(screenshot) },
+                                    onLongClick = { previewScreenshot = screenshot },
+                                    onPin = { onPinScreenshot(screenshot) },
+                                    isCompact = isCompact,
+                                    editorAcceptsImages = editorAcceptsImages
+                                )
+                            }
                         }
                     }
 
@@ -318,7 +387,9 @@ fun ClipboardPanelView(
                                 onClick = { onClipClick(entry) },
                                 onLongClick = { previewEntry = entry },
                                 onTogglePin = { onTogglePin(entry) },
-                                isCompact = isCompact
+                                isCompact = isCompact,
+                                imageFile = imageFileForEntry(entry),
+                                editorAcceptsImages = editorAcceptsImages
                             )
                         }
                     }
@@ -329,201 +400,340 @@ fun ClipboardPanelView(
         // 3. Long-Press Preview & Vertical Action Window (Overlay)
         if (previewEntry != null) {
             val entry = previewEntry!!
-            val overlayPadding = if (isCompact) 8.dp else 12.dp
-            val previewHeight = minOf(200.dp, (maxHeight - overlayPadding * 2).coerceAtLeast(120.dp))
-            val actionColWidth = if (isCompact) 92.dp else 116.dp
-            val actionFontSize = if (isCompact) 12.sp else 13.sp
-            val actionIconSize = if (isCompact) 15.dp else 17.dp
-            val actionContentPadding = PaddingValues(horizontal = if (isCompact) 4.dp else 8.dp, vertical = 0.dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colorScheme.containerBackground.copy(alpha = 0.88f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {
-                        previewEntry = null
+            ClipboardPreviewOverlay(
+                isCompact = isCompact,
+                maxHeight = maxHeight,
+                onDismiss = { previewEntry = null },
+                actions = buildList {
+                    add(
+                        PreviewAction(Icons.Outlined.ContentPaste, "Paste") {
+                            onClipClick(entry)
+                            previewEntry = null
+                        }
+                    )
+                    if (entry.isImage) {
+                        add(
+                            PreviewAction(Icons.Outlined.Share, "Share") {
+                                onShareClip(entry)
+                                previewEntry = null
+                            }
+                        )
                     }
-                    .padding(overlayPadding),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(previewHeight)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {}, // Prevent dismiss when tapping dialog itself
-                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Left Column: Full clip scrollable card
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(colorScheme.keyBackground)
-                            .border(BorderStroke(1.dp, Color(0x26FFFFFF)), RoundedCornerShape(18.dp))
-                            .padding(if (isCompact) 10.dp else 12.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
+                    add(
+                        PreviewAction(
+                            icon = if (entry.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                            label = if (entry.isPinned) "Unpin" else "Pin",
+                            accentIcon = entry.isPinned
                         ) {
-                            Text(
-                                text = entry.text,
-                                color = colorScheme.keyForeground,
-                                fontSize = 14.sp,
-                                lineHeight = 19.sp
-                            )
-
-                            if (entry.isOtp) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = "OTP Code",
-                                    color = colorScheme.accentColor,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
+                            onTogglePin(entry)
+                            previewEntry = entry.copy(isPinned = !entry.isPinned)
+                        }
+                    )
+                    add(
+                        PreviewAction(Icons.Outlined.Delete, "Delete") {
+                            onDeleteClip(entry)
+                            previewEntry = null
+                        }
+                    )
+                }
+            ) {
+                if (entry.isImage) {
+                    val thumbnail by rememberFileThumbnail(imageFileForEntry(entry), targetPx = 720)
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colorScheme.containerBackground),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val bitmap = thumbnail
+                            if (bitmap != null) {
+                                Image(
+                                    bitmap = bitmap,
+                                    contentDescription = "Clipboard image preview",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Image,
+                                    contentDescription = null,
+                                    tint = colorScheme.keyForeground.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(40.dp)
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = imageMetaLabel(
+                                mimeType = entry.mimeType,
+                                width = entry.width,
+                                height = entry.height,
+                                sizeBytes = entry.sizeBytes
+                            ),
+                            color = colorScheme.keyForeground.copy(alpha = 0.65f),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (editorAcceptsImages == false) {
+                            Text(
+                                text = "This app can't paste images — Paste copies it instead",
+                                color = colorScheme.accentColor,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
-
-                    // Right Column: Three buttons stacked vertically (same color as card, icon and text side by side)
+                } else {
                     Column(
                         modifier = Modifier
-                            .width(actionColWidth)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
                     ) {
-                        // 1. Paste Button (Topmost: rounded top edge radii)
-                        Button(
-                            onClick = {
-                                onClipClick(entry)
-                                previewEntry = null
-                            },
-                            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colorScheme.keyBackground,
-                                contentColor = colorScheme.keyForeground
-                            ),
-                            border = BorderStroke(1.dp, Color(0x26FFFFFF)),
-                            contentPadding = actionContentPadding,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ContentPaste,
-                                    contentDescription = null,
-                                    tint = colorScheme.keyForeground,
-                                    modifier = Modifier.size(actionIconSize)
-                                )
-                                Spacer(modifier = Modifier.width(if (isCompact) 4.dp else 6.dp))
-                                Text(
-                                    text = "Paste",
-                                    fontSize = actionFontSize,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = colorScheme.keyForeground
-                                )
-                            }
-                        }
+                        Text(
+                            text = entry.text,
+                            color = colorScheme.keyForeground,
+                            fontSize = 14.sp,
+                            lineHeight = 19.sp
+                        )
 
-                        // 2. Pin / Unpin Button (Middle: subtle uniform radii)
-                        Button(
-                            onClick = {
-                                onTogglePin(entry)
-                                previewEntry = entry.copy(isPinned = !entry.isPinned)
-                            },
-                            shape = RoundedCornerShape(6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colorScheme.keyBackground,
-                                contentColor = colorScheme.keyForeground
-                            ),
-                            border = BorderStroke(1.dp, Color(0x26FFFFFF)),
-                            contentPadding = actionContentPadding,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (entry.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                                    contentDescription = null,
-                                    tint = if (entry.isPinned) colorScheme.accentColor else colorScheme.keyForeground,
-                                    modifier = Modifier.size(actionIconSize)
-                                )
-                                Spacer(modifier = Modifier.width(if (isCompact) 4.dp else 6.dp))
-                                Text(
-                                    text = if (entry.isPinned) "Unpin" else "Pin",
-                                    fontSize = actionFontSize,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = colorScheme.keyForeground
-                                )
-                            }
+                        if (entry.isOtp) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "OTP Code",
+                                color = colorScheme.accentColor,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
+                    }
+                }
+            }
+        }
 
-                        // 3. Delete Button (Bottommost: rounded bottom edge radii)
-                        Button(
-                            onClick = {
-                                onDeleteClip(entry)
-                                previewEntry = null
-                            },
-                            shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 20.dp, bottomEnd = 20.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colorScheme.keyBackground,
-                                contentColor = colorScheme.keyForeground
-                            ),
-                            border = BorderStroke(1.dp, Color(0x26FFFFFF)),
-                            contentPadding = actionContentPadding,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
+        if (previewScreenshot != null) {
+            val screenshot = previewScreenshot!!
+            ClipboardPreviewOverlay(
+                isCompact = isCompact,
+                maxHeight = maxHeight,
+                onDismiss = { previewScreenshot = null },
+                actions = listOf(
+                    PreviewAction(Icons.Outlined.ContentPaste, "Paste") {
+                        onScreenshotClick(screenshot)
+                        previewScreenshot = null
+                    },
+                    PreviewAction(Icons.Outlined.Share, "Share") {
+                        onShareScreenshot(screenshot)
+                        previewScreenshot = null
+                    },
+                    PreviewAction(Icons.Outlined.PushPin, "Pin") {
+                        onPinScreenshot(screenshot)
+                        previewScreenshot = null
+                    }
+                )
+            ) {
+                val thumbnail by rememberUriThumbnail(screenshot.uri, targetPx = 720)
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colorScheme.containerBackground),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val bitmap = thumbnail
+                        if (bitmap != null) {
+                            Image(
+                                bitmap = bitmap,
+                                contentDescription = "Screenshot preview",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Image,
+                                contentDescription = null,
+                                tint = colorScheme.keyForeground.copy(alpha = 0.5f),
+                                modifier = Modifier.size(40.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Screenshot · " + imageMetaLabel(
+                            mimeType = screenshot.mimeType,
+                            width = screenshot.width,
+                            height = screenshot.height,
+                            sizeBytes = screenshot.sizeBytes
+                        ),
+                        color = colorScheme.keyForeground.copy(alpha = 0.65f),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (editorAcceptsImages == false) {
+                        Text(
+                            text = "This app can't paste images — Paste copies it instead",
+                            color = colorScheme.accentColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class PreviewAction(
+    val icon: ImageVector,
+    val label: String,
+    val accentIcon: Boolean = false,
+    val onClick: () -> Unit
+)
+
+@Composable
+private fun ClipboardPreviewOverlay(
+    isCompact: Boolean,
+    maxHeight: Dp,
+    onDismiss: () -> Unit,
+    actions: List<PreviewAction>,
+    content: @Composable () -> Unit
+) {
+    val colorScheme = KiebordTheme.colorScheme
+    val overlayPadding = if (isCompact) 8.dp else 12.dp
+    val previewHeight = minOf(200.dp, (maxHeight - overlayPadding * 2).coerceAtLeast(120.dp))
+    val actionColWidth = if (isCompact) 92.dp else 116.dp
+    val actionFontSize = if (isCompact) 12.sp else 13.sp
+    val actionIconSize = if (isCompact) 15.dp else 17.dp
+    val actionContentPadding = PaddingValues(horizontal = if (isCompact) 4.dp else 8.dp, vertical = 0.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colorScheme.containerBackground.copy(alpha = 0.88f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                onDismiss()
+            }
+            .padding(overlayPadding),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(previewHeight)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {}, // Prevent dismiss when tapping dialog itself
+            horizontalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Left Column: Full clip preview card
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(colorScheme.keyBackground)
+                    .border(BorderStroke(1.dp, Color(0x26FFFFFF)), RoundedCornerShape(18.dp))
+                    .padding(if (isCompact) 10.dp else 12.dp)
+            ) {
+                content()
+            }
+
+            // Right Column: action buttons stacked vertically
+            Column(
+                modifier = Modifier
+                    .width(actionColWidth)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                actions.forEachIndexed { index, action ->
+                    val shape = when {
+                        actions.size == 1 -> RoundedCornerShape(20.dp)
+                        index == 0 -> RoundedCornerShape(
+                            topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 6.dp
+                        )
+                        index == actions.lastIndex -> RoundedCornerShape(
+                            topStart = 6.dp, topEnd = 6.dp, bottomStart = 20.dp, bottomEnd = 20.dp
+                        )
+                        else -> RoundedCornerShape(6.dp)
+                    }
+                    Button(
+                        onClick = action.onClick,
+                        shape = shape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colorScheme.keyBackground,
+                            contentColor = colorScheme.keyForeground
+                        ),
+                        border = BorderStroke(1.dp, Color(0x26FFFFFF)),
+                        contentPadding = actionContentPadding,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Delete,
-                                    contentDescription = null,
-                                    tint = colorScheme.keyForeground,
-                                    modifier = Modifier.size(actionIconSize)
-                                )
-                                Spacer(modifier = Modifier.width(if (isCompact) 4.dp else 6.dp))
-                                Text(
-                                    text = "Delete",
-                                    fontSize = actionFontSize,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = colorScheme.keyForeground
-                                )
-                            }
+                            Icon(
+                                imageVector = action.icon,
+                                contentDescription = null,
+                                tint = if (action.accentIcon) {
+                                    colorScheme.accentColor
+                                } else {
+                                    colorScheme.keyForeground
+                                },
+                                modifier = Modifier.size(actionIconSize)
+                            )
+                            Spacer(modifier = Modifier.width(if (isCompact) 4.dp else 6.dp))
+                            Text(
+                                text = action.label,
+                                fontSize = actionFontSize,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                color = colorScheme.keyForeground
+                            )
                         }
                     }
                 }
             }
         }
     }
+}
+
+private fun imageMetaLabel(mimeType: String?, width: Int, height: Int, sizeBytes: Long): String {
+    val typeLabel = when (mimeType?.lowercase()) {
+        "image/png" -> "PNG"
+        "image/jpeg" -> "JPEG"
+        "image/gif" -> "GIF"
+        "image/webp" -> "WebP"
+        "image/heic" -> "HEIC"
+        "image/heif" -> "HEIF"
+        "image/avif" -> "AVIF"
+        else -> "Image"
+    }
+    val parts = mutableListOf(typeLabel)
+    if (width > 0 && height > 0) parts.add("${width}×${height}")
+    if (sizeBytes > 0L) {
+        parts.add(
+            if (sizeBytes >= 1024L * 1024L) {
+                String.format("%.1f MB", sizeBytes / (1024.0 * 1024.0))
+            } else {
+                "${(sizeBytes / 1024L).coerceAtLeast(1L)} KB"
+            }
+        )
+    }
+    return parts.joinToString(" · ")
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -534,9 +744,25 @@ private fun ClipboardCard(
     onLongClick: () -> Unit,
     onTogglePin: () -> Unit,
     isCompact: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    imageFile: File? = null,
+    editorAcceptsImages: Boolean? = null
 ) {
     val colorScheme = KiebordTheme.colorScheme
+
+    if (entry.isImage) {
+        ClipboardImageCard(
+            entry = entry,
+            imageFile = imageFile,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onTogglePin = onTogglePin,
+            isCompact = isCompact,
+            editorAcceptsImages = editorAcceptsImages,
+            modifier = modifier
+        )
+        return
+    }
 
     Box(
         modifier = modifier
@@ -601,5 +827,235 @@ private fun ClipboardCard(
                 modifier = Modifier.size(15.dp)
             )
         }
+    }
+}
+
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ClipboardImageCard(
+    entry: ClipboardEntry,
+    imageFile: File?,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onTogglePin: () -> Unit,
+    isCompact: Boolean = false,
+    editorAcceptsImages: Boolean? = null,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = KiebordTheme.colorScheme
+    val thumbnail by rememberFileThumbnail(imageFile, targetPx = 360)
+    val cannotPaste = editorAcceptsImages == false
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colorScheme.keyBackground)
+            .border(BorderStroke(1.dp, Color(0x18FFFFFF)), RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .alpha(if (cannotPaste) 0.55f else 1f)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (isCompact) 92.dp else 110.dp)
+                    .background(colorScheme.containerBackground),
+                contentAlignment = Alignment.Center
+            ) {
+                val bitmap = thumbnail
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = "Clipboard image",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Image,
+                        contentDescription = null,
+                        tint = colorScheme.keyForeground.copy(alpha = 0.5f),
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+            Text(
+                text = if (cannotPaste) {
+                    "Image · can't paste here"
+                } else {
+                    imageMetaLabel(
+                        mimeType = entry.mimeType,
+                        width = entry.width,
+                        height = entry.height,
+                        sizeBytes = entry.sizeBytes
+                    )
+                },
+                color = colorScheme.keyForeground.copy(alpha = 0.75f),
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(4.dp)
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(colorScheme.containerBackground.copy(alpha = 0.65f))
+                .clickable { onTogglePin() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (entry.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                contentDescription = if (entry.isPinned) "Unpin" else "Pin",
+                tint = if (entry.isPinned) colorScheme.accentColor else colorScheme.keyForeground.copy(alpha = 0.8f),
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ScreenshotCard(
+    screenshot: ScreenshotItem,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onPin: () -> Unit,
+    isCompact: Boolean = false,
+    editorAcceptsImages: Boolean? = null,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = KiebordTheme.colorScheme
+    val thumbnail by rememberUriThumbnail(screenshot.uri, targetPx = 360)
+    val cannotPaste = editorAcceptsImages == false
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colorScheme.keyBackground)
+            .border(BorderStroke(1.dp, Color(0x18FFFFFF)), RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .alpha(if (cannotPaste) 0.55f else 1f)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (isCompact) 92.dp else 110.dp)
+                    .background(colorScheme.containerBackground),
+                contentAlignment = Alignment.Center
+            ) {
+                val bitmap = thumbnail
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = "Screenshot",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Image,
+                        contentDescription = null,
+                        tint = colorScheme.keyForeground.copy(alpha = 0.5f),
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+            Text(
+                text = if (cannotPaste) {
+                    "Screenshot · can't paste here"
+                } else {
+                    "Screenshot · " + imageMetaLabel(
+                        mimeType = screenshot.mimeType,
+                        width = screenshot.width,
+                        height = screenshot.height,
+                        sizeBytes = screenshot.sizeBytes
+                    )
+                },
+                color = colorScheme.keyForeground.copy(alpha = 0.75f),
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(4.dp)
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(colorScheme.containerBackground.copy(alpha = 0.65f))
+                .clickable { onPin() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.PushPin,
+                contentDescription = "Pin screenshot to clipboard",
+                tint = colorScheme.keyForeground.copy(alpha = 0.8f),
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun EnableScreenshotsCard(
+    onOpenSettings: () -> Unit,
+    isCompact: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = KiebordTheme.colorScheme
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colorScheme.keyBackground)
+            .border(BorderStroke(1.dp, Color(0x18FFFFFF)), RoundedCornerShape(14.dp))
+            .clickable(onClick = onOpenSettings)
+            .padding(horizontal = if (isCompact) 10.dp else 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Image,
+            contentDescription = null,
+            tint = colorScheme.accentColor,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Show recent screenshots",
+                color = colorScheme.keyForeground,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "Allow photo access in Clipboard settings",
+                color = colorScheme.keyForeground.copy(alpha = 0.65f),
+                fontSize = 11.5.sp
+            )
+        }
+        Text(
+            text = "Open settings",
+            color = colorScheme.accentColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }

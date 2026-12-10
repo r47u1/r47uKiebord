@@ -146,5 +146,51 @@ class BornoClipboardBackupHelperTest {
         )
         assertTrue(items.isEmpty())
     }
-}
 
+    @Test
+    fun testExportSkipsImageEntries() {
+        val clips = listOf(
+            ClipboardEntry(text = "Keep me", timestamp = 1730100000000L, isPinned = true),
+            ClipboardEntry(
+                text = "",
+                timestamp = 1730200000000L,
+                kind = ClipboardEntryKind.IMAGE,
+                mimeType = "image/png",
+                imageFileName = "abc123.png",
+                contentHash = "abc123"
+            )
+        )
+        val outStream = ByteArrayOutputStream()
+        assertTrue(BornoClipboardBackupHelper.writeBornoBackup(clips, outStream))
+        val exported = String(outStream.toByteArray(), StandardCharsets.UTF_8)
+        assertTrue(exported.contains("Keep me"))
+        assertFalse(exported.contains("abc123"))
+        assertFalse(exported.contains("image/png"))
+
+        val imported = BornoClipboardBackupHelper.parseBornoBackup(
+            ByteArrayInputStream(outStream.toByteArray())
+        )
+        assertEquals(1, imported.size)
+        assertEquals("Keep me", imported[0].text)
+    }
+
+    @Test
+    fun testParseSkipsImageItems() {
+        val json = """
+            [
+              { "text": "real text", "isPinned": 0 },
+              {
+                "text": "content://media/external/images/media/42",
+                "kind": "IMAGE",
+                "mimeType": "image/png",
+                "imageFileName": "abc123.png"
+              }
+            ]
+        """.trimIndent()
+        val items = BornoClipboardBackupHelper.parseBornoBackup(
+            ByteArrayInputStream(json.toByteArray(StandardCharsets.UTF_8))
+        )
+        assertEquals(1, items.size)
+        assertEquals("real text", items[0].text)
+    }
+}

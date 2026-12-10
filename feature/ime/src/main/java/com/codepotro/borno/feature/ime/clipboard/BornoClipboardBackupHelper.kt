@@ -61,6 +61,11 @@ object BornoClipboardBackupHelper {
 
             for (element in dataList) {
                 val itemMap = element as? Map<*, *> ?: continue
+                // Image entries are not part of the Borno text backup format;
+                // skip them rather than importing a file name/URI as text.
+                val kind = (itemMap["kind"] as? String)?.uppercase()
+                val mimeType = itemMap["mimeType"] as? String
+                if (kind == "IMAGE" || ClipboardImageLogic.isImageMime(mimeType)) continue
                 val text = (itemMap["text"] as? String)?.trim()
                 if (text.isNullOrEmpty()) continue
 
@@ -95,6 +100,8 @@ object BornoClipboardBackupHelper {
      * ensuring full bidirectional compatibility with Borno Keyboard and Kiebord.
      */
     fun writeBornoBackup(clips: List<ClipboardEntry>, outputStream: OutputStream): Boolean {
+        // Only text entries are exported; image bytes/names never enter a backup.
+        val textClips = clips.filter { !it.isImage && it.text.isNotBlank() }
         return try {
             OutputStreamWriter(outputStream, StandardCharsets.UTF_8).use { writer ->
                 writer.write("{\n")
@@ -102,9 +109,9 @@ object BornoClipboardBackupHelper {
                 writer.write("    \"version\": 6,\n")
                 writer.write("    \"data\": [\n")
 
-                for (i in clips.indices) {
-                    val clip = clips[i]
-                    val isLast = i == clips.size - 1
+                for (i in textClips.indices) {
+                    val clip = textClips[i]
+                    val isLast = i == textClips.size - 1
                     writer.write("      {\n")
                     writer.write("        \"id\": ${i + 1},\n")
                     writer.write("        \"text\": \"${escapeJson(clip.text)}\",\n")

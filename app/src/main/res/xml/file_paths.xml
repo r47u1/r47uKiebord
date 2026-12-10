@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="shared_themes" path="shared_themes/" />
+    <!-- Stored clipboard images (filesDir/clipboard_images), shared with
+         editors via commitContent read grants / share intents. -->
+    <files-path name="clipboard_images" path="clipboard_images/" />
+    <!-- Transient screenshot copies and PNG transcodes for paste/share. -->
+    <cache-path name="clipboard_share" path="clipboard_share/" />
 </paths>
-

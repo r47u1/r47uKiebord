@@ -96,6 +96,8 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val VOICE_TYPING_PROVIDER = stringPreferencesKey("pref_voice_typing_provider")
         val AUTO_DELETE_RECENT_CLIPS = booleanPreferencesKey("pref_auto_delete_recent_clips")
         val AUTO_DELETE_RECENT_CLIPS_DURATION_HOURS = intPreferencesKey("pref_auto_delete_recent_clips_duration_hours")
+        val SAVE_COPIED_IMAGES = booleanPreferencesKey("pref_save_copied_images")
+        val SHOW_RECENT_SCREENSHOTS = booleanPreferencesKey("pref_show_recent_screenshots")
         val SETUP_COMPLETED = booleanPreferencesKey("pref_setup_completed")
 
         val IS_FLOATING_MODE = booleanPreferencesKey("pref_is_floating_mode")
@@ -240,6 +242,8 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 voiceTypingProvider = prefs[PreferencesKeys.VOICE_TYPING_PROVIDER] ?: KiebordPreferences.VOICE_PROVIDER_GOOGLE,
                 autoDeleteRecentClips = prefs[PreferencesKeys.AUTO_DELETE_RECENT_CLIPS] ?: fastCache.getBoolean("auto_delete_recent_clips", false),
                 autoDeleteRecentClipsDurationHours = prefs[PreferencesKeys.AUTO_DELETE_RECENT_CLIPS_DURATION_HOURS] ?: fastCache.getInt("auto_delete_recent_clips_duration_hours", 24),
+                saveCopiedImages = prefs[PreferencesKeys.SAVE_COPIED_IMAGES] ?: fastCache.getBoolean("save_copied_images", true),
+                showRecentScreenshots = prefs[PreferencesKeys.SHOW_RECENT_SCREENSHOTS] ?: fastCache.getBoolean("show_recent_screenshots", false),
                 extraRowOverrides = run {
                     val overrides = mutableMapOf<String, Boolean>()
                     for ((key, value) in prefs.asMap()) {
@@ -661,6 +665,18 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val clamped = hours.coerceIn(1, 48)
         fastCache.edit().putInt("auto_delete_recent_clips_duration_hours", clamped).apply()
         context.kiebordDataStore.edit { it[PreferencesKeys.AUTO_DELETE_RECENT_CLIPS_DURATION_HOURS] = clamped }
+    }
+
+    suspend fun updateSaveCopiedImages(enabled: Boolean) {
+        // Fast-cache mirror keys must match SandboxedClipboardManager's
+        // PREF_SAVE_COPIED_IMAGES / PREF_SHOW_RECENT_SCREENSHOTS.
+        fastCache.edit().putBoolean("save_copied_images", enabled).apply()
+        context.kiebordDataStore.edit { it[PreferencesKeys.SAVE_COPIED_IMAGES] = enabled }
+    }
+
+    suspend fun updateShowRecentScreenshots(enabled: Boolean) {
+        fastCache.edit().putBoolean("show_recent_screenshots", enabled).apply()
+        context.kiebordDataStore.edit { it[PreferencesKeys.SHOW_RECENT_SCREENSHOTS] = enabled }
     }
 
     suspend fun updateOnboardingLayouts(enabledLayouts: Set<String>, primaryLayoutId: String) {
