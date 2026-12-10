@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Keyboard
@@ -268,6 +269,13 @@ fun SettingsMainScreen(
                 icon = Icons.Outlined.ContentPaste,
                 position = GroupPosition.TOP,
                 onClick = { onNavigate(SettingsScreen.Clipboard) }
+            )
+
+            SettingsNavigationItem(
+                title = "Quick Phrases",
+                icon = Icons.Outlined.Bolt,
+                position = GroupPosition.MIDDLE,
+                onClick = { onNavigate(SettingsScreen.QuickPhrases) }
             )
 
             SettingsNavigationItem(

@@ -850,6 +850,7 @@ class KiebordService : InputMethodService() {
                         updateSuggestions()
                     },
                     onOpenClipboardSettings = ::openClipboardSettings,
+                    onOpenQuickPhrasesSettings = ::openQuickPhrasesSettings,
                     deletionUndoAvailability = deletionUndoAvailabilityState,
                     onUndoDeletion = { handleUndoDeletion() },
                     onRedoDeletion = { handleRedoDeletion() },
@@ -1686,6 +1687,16 @@ class KiebordService : InputMethodService() {
             mimeType = screenshot.mimeType,
             label = "Share screenshot"
         )
+    }
+
+    fun openQuickPhrasesSettings() {
+        try {
+            val intent = Intent(this, getMainActivityClass()).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("navigate_to", "quick_phrases")
+            }
+            startActivity(intent)
+        } catch (_: Exception) {}
     }
 
     fun openClipboardSettings() {
