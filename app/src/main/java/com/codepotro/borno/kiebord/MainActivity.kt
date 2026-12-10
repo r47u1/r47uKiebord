@@ -70,8 +70,8 @@ import com.codepotro.borno.kiebord.ui.settings.PreferencesScreen
 import com.codepotro.borno.kiebord.ui.settings.SettingsMainScreen
 import com.codepotro.borno.kiebord.ui.settings.SettingsScreen
 import com.codepotro.borno.kiebord.ui.settings.SettingsUnifiedTopBar
-import com.codepotro.borno.kiebord.ui.settings.SmartGesturesScreen
 import com.codepotro.borno.kiebord.ui.settings.GifSettingsScreen
+import com.codepotro.borno.kiebord.ui.settings.SmartGesturesScreen
 import com.codepotro.borno.kiebord.ui.settings.VoiceTypingScreen
 import com.codepotro.borno.feature.ime.clipboard.SandboxedClipboardManager
 import com.codepotro.borno.data.dictionary.BornoSuggestionChoiceRepository
