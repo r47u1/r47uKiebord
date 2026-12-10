@@ -117,7 +117,9 @@ import com.codepotro.borno.feature.ime.clipboard.SandboxedClipboardManager
 import com.codepotro.borno.feature.ime.clipboard.ScreenshotItem
 import com.codepotro.borno.feature.ime.clipboard.ScreenshotPermissionState
 import com.codepotro.borno.feature.ime.gesture.KeyCentroid
+import com.codepotro.borno.feature.ime.phrases.QuickPhrasesRepository
 import com.codepotro.borno.feature.ime.ui.calculator.CalculatorPanelView
+import com.codepotro.borno.feature.ime.ui.phrases.QuickPhrasesPanelView
 import com.codepotro.borno.feature.ime.ui.clipboard.ClipboardPanelView
 import com.codepotro.borno.feature.ime.ui.emoji.EmojiPanelView
 import com.codepotro.borno.feature.ime.ui.emoji.EmojiRowBar
@@ -215,6 +217,7 @@ fun KeyboardRootView(
     clipboardManager: SandboxedClipboardManager? = null,
     onPasteClip: (String) -> Unit = {},
     onOpenClipboardSettings: () -> Unit = {},
+    onOpenQuickPhrasesSettings: () -> Unit = {},
     deletionUndoAvailability: DeletionUndoAvailability? = null,
     onUndoDeletion: () -> Unit = {},
     onRedoDeletion: () -> Unit = {},
@@ -373,6 +376,7 @@ fun KeyboardRootView(
     )
     val defaultDrawer = listOf(
         ToolbarAction.CALCULATOR,
+        ToolbarAction.QUICK_PHRASES,
         ToolbarAction.RESIZER,
         ToolbarAction.FLOATING,
         ToolbarAction.NUMBER_ROW_TOGGLE,
@@ -563,6 +567,7 @@ fun KeyboardRootView(
     var isResizerOpen by remember { mutableStateOf(false) }
     var isTextEditOpen by remember { mutableStateOf(false) }
     var isCalculatorOpen by remember { mutableStateOf(false) }
+    var isQuickPhrasesOpen by remember { mutableStateOf(false) }
     var isToolsDrawerOpen by remember { mutableStateOf(false) }
     var isSuggestionsExpanded by remember { mutableStateOf(false) }
     var showNumberRow by remember(defaultShowNumberRow) { mutableStateOf(defaultShowNumberRow) }
@@ -948,6 +953,7 @@ fun KeyboardRootView(
             isEmojiOpen = false
             isTextEditOpen = false
             isCalculatorOpen = false
+            isQuickPhrasesOpen = false
             isClipboardOpen = false
             undoActionPillState = null
             isResizerOpen = false
@@ -1006,7 +1012,7 @@ fun KeyboardRootView(
 
     val emojiRowHeight = if (isLandscape) (37 * scaleFactor).coerceIn(30f, 44f).dp else (43 * scaleFactor).coerceIn(36f, 50f).dp
     val isEmojiRowVisible = showEmojiRow && !isEmojiSearchOpen && !isToolsDrawerOpen &&
-        !isSuggestionsExpanded && !isTextEditOpen && !isClipboardOpen && !isEmojiOpen && !isCalculatorOpen
+        !isSuggestionsExpanded && !isTextEditOpen && !isClipboardOpen && !isEmojiOpen && !isCalculatorOpen && !isQuickPhrasesOpen
     val effectiveEmojiRowHeight = if (isEmojiRowVisible) emojiRowHeight else 0.dp
 
     fun calculateTotalKeyboardHeight(rowHeightDp: Dp): Dp {
@@ -1059,9 +1065,12 @@ fun KeyboardRootView(
     val activeRootHeight = if (isResizerOpen) maxOf(committedTotalHeight, resizerEnvelopeHeight) else committedTotalHeight
 
     val handleToolbarAction: (ToolbarAction) -> Unit = { action ->
-        // Any other tool replaces the calculator panel.
+        // Any other tool replaces the calculator / quick phrases panels.
         if (action != ToolbarAction.CALCULATOR) {
             isCalculatorOpen = false
+        }
+        if (action != ToolbarAction.QUICK_PHRASES) {
+            isQuickPhrasesOpen = false
         }
         when (action) {
             ToolbarAction.TEXT_EDIT -> {
@@ -1220,6 +1229,16 @@ fun KeyboardRootView(
                 isResizerOpen = false
                 isSuggestionsExpanded = false
             }
+            ToolbarAction.QUICK_PHRASES -> {
+                isQuickPhrasesOpen = true
+                isToolsDrawerOpen = false
+                isToolbarOptionsVisible = false
+                isEmojiOpen = false
+                isTextEditOpen = false
+                isClipboardOpen = false
+                isResizerOpen = false
+                isSuggestionsExpanded = false
+            }
             ToolbarAction.SHARE_BORNO -> Unit
         }
     }
@@ -1238,6 +1257,7 @@ fun KeyboardRootView(
             ToolbarAction.CLIPBOARD -> isClipboardOpen
             ToolbarAction.TEXT_EDIT -> isTextEditOpen
             ToolbarAction.CALCULATOR -> isCalculatorOpen
+            ToolbarAction.QUICK_PHRASES -> isQuickPhrasesOpen
             ToolbarAction.NUMBER_PAD -> isNumberPadActive
             else -> false
         }
@@ -1321,6 +1341,35 @@ fun KeyboardRootView(
                 height = toolbarHeight + keyboardContentHeight,
                 modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset),
                 vibrationEnabled = vibrationEnabled
+            )
+        } else if (isQuickPhrasesOpen) {
+            val quickPhrasesRepository = remember(context) {
+                QuickPhrasesRepository.getInstance(context)
+            }
+            LaunchedEffect(Unit) {
+                // Pick up phrases added/edited in Settings since last open.
+                quickPhrasesRepository.reloadFromDisk()
+            }
+            QuickPhrasesPanelView(
+                phrases = quickPhrasesRepository.phrases,
+                onPhraseClick = { phrase ->
+                    // Same generic commit path as clipboard/calculator:
+                    // finishComposing + commitText + suggestion refresh in
+                    // KiebordService. User-initiated, so it also works in
+                    // password fields like a paste would.
+                    onPasteClip(phrase.text)
+                    clipboardManager?.clearQuickPaste()
+                    undoActionPillState = UndoRedoPillState.CanUndo(text = phrase.text, isPaste = true)
+                    isQuickPhrasesOpen = false
+                },
+                onTogglePin = { phrase -> quickPhrasesRepository.togglePin(phrase.id) },
+                onOpenSettings = {
+                    isQuickPhrasesOpen = false
+                    onOpenQuickPhrasesSettings()
+                },
+                onClose = { isQuickPhrasesOpen = false },
+                height = toolbarHeight + keyboardContentHeight,
+                modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset)
             )
         } else if (isTextEditOpen) {
             TextEditPanelView(

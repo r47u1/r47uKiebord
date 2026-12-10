@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codepotro.borno.feature.ime.clipboard.BornoClipboardBackupHelper
 import com.codepotro.borno.feature.ime.clipboard.SandboxedClipboardManager
+import com.codepotro.borno.feature.ime.phrases.QuickPhrasesRepository
 import com.codepotro.borno.data.dictionary.PersonalDictionaryRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -51,6 +52,7 @@ fun BackupRestoreScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val personalDictionaryRepo = remember { PersonalDictionaryRepository.getInstance(context) }
+    val quickPhrasesRepo = remember { QuickPhrasesRepository.getInstance(context) }
 
     var pendingError by remember { mutableStateOf<String?>(null) }
 
@@ -244,6 +246,63 @@ fun BackupRestoreScreen(
         }
     }
 
+    val exportPhrasesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch(Dispatchers.IO) {
+            try {
+                quickPhrasesRepo.reloadFromDisk()
+                val count = context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    quickPhrasesRepo.exportTo(stream)
+                }
+                withContext(Dispatchers.Main) {
+                    if (count != null) {
+                        Toast.makeText(context, "Exported $count quick phrases", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "Export failed: could not open file", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Export failed: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val importPhrasesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch(Dispatchers.IO) {
+            try {
+                val result = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    quickPhrasesRepo.importFrom(stream)
+                }
+                withContext(Dispatchers.Main) {
+                    if (result != null && result.isSuccess) {
+                        val res = result.getOrNull()!!
+                        val msg = if (res.importedCount > 0) {
+                            "Imported ${res.importedCount} quick phrases" +
+                                    if (res.skippedDuplicates > 0) " (${res.skippedDuplicates} duplicates skipped)" else ""
+                        } else {
+                            "All ${res.totalFound} quick phrases already exist"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    } else {
+                        val error = result?.exceptionOrNull()?.localizedMessage ?: "Invalid quick phrases file"
+                        pendingError = "Import failed: $error"
+                    }
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    pendingError = "Failed to import quick phrases: ${e.localizedMessage ?: "Unknown error"}"
+                }
+            }
+        }
+    }
+
     if (pendingError != null) {
         AlertDialog(
             onDismissRequest = { pendingError = null },
@@ -344,6 +403,33 @@ fun BackupRestoreScreen(
                 position = GroupPosition.BOTTOM,
                 onClick = {
                     importDictionaryLauncher.launch(arrayOf("*/*", "application/octet-stream", "application/json"))
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        SettingsCategoryHeader(title = "Quick Phrases")
+
+        SettingsGroup {
+            SettingsNavigationItem(
+                title = "Export Quick Phrases",
+                subtitle = "Save saved phrases to a .json backup file",
+                icon = Icons.Outlined.FileUpload,
+                position = GroupPosition.TOP,
+                onClick = {
+                    val defaultName = "kiebord_quick_phrases_${System.currentTimeMillis()}.json"
+                    exportPhrasesLauncher.launch(defaultName)
+                }
+            )
+
+            SettingsNavigationItem(
+                title = "Restore Quick Phrases",
+                subtitle = "Import phrases from a quick phrases backup file",
+                icon = Icons.Outlined.Restore,
+                position = GroupPosition.BOTTOM,
+                onClick = {
+                    importPhrasesLauncher.launch(arrayOf("*/*", "application/json"))
                 }
             )
         }

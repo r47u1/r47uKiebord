@@ -67,6 +67,7 @@ import com.codepotro.borno.kiebord.ui.settings.LanguageExtensionsScreen
 import com.codepotro.borno.kiebord.ui.settings.LightSettingsColors
 import com.codepotro.borno.kiebord.ui.settings.LocalSettingsColors
 import com.codepotro.borno.kiebord.ui.settings.PreferencesScreen
+import com.codepotro.borno.kiebord.ui.settings.QuickPhrasesScreen
 import com.codepotro.borno.kiebord.ui.settings.SettingsMainScreen
 import com.codepotro.borno.kiebord.ui.settings.SettingsScreen
 import com.codepotro.borno.kiebord.ui.settings.SettingsUnifiedTopBar
@@ -352,6 +353,7 @@ fun KiebordSettingsApp(
             target == "extensions" || target == "language_extensions" || target == "languages" || pendingLangPackImportUri != null -> SettingsScreen.LanguageExtensions
             target == "backup" || target == "backup_restore" || target == "restore" || pendingClipboardImportUri != null || pendingDictionaryImportUri != null -> SettingsScreen.BackupRestore
             target == "clipboard" -> SettingsScreen.Clipboard
+            target == "quick_phrases" -> SettingsScreen.QuickPhrases
             target == "dictionary" || target == "personal_dictionary" -> SettingsScreen.PersonalDictionary
             target == "preferences" -> SettingsScreen.Preferences
             !isSetupFinished -> SettingsScreen.Onboarding
@@ -402,6 +404,12 @@ fun KiebordSettingsApp(
                     if (currentScreen != SettingsScreen.ClipboardManager) {
                         backStack = listOf(SettingsScreen.Main, SettingsScreen.Clipboard)
                         currentScreen = SettingsScreen.ClipboardManager
+                    }
+                }
+                "quick_phrases" -> {
+                    if (currentScreen != SettingsScreen.QuickPhrases) {
+                        backStack = listOf(SettingsScreen.Main)
+                        currentScreen = SettingsScreen.QuickPhrases
                     }
                 }
                 "dictionary", "personal_dictionary" -> {
@@ -799,6 +807,12 @@ fun KiebordSettingsApp(
                             onNavigateToManageClips = {
                                 navigateTo(SettingsScreen.ClipboardManager)
                             },
+                            onBack = navigateBack
+                        )
+                    }
+
+                    is SettingsScreen.QuickPhrases -> {
+                        QuickPhrasesScreen(
                             onBack = navigateBack
                         )
                     }

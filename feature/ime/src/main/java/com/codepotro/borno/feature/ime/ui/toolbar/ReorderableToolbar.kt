@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Assignment
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.Dialpad
@@ -82,6 +83,7 @@ enum class ToolbarAction {
     NUMBER_PAD,
     EMOJI_ROW_TOGGLE,
     CALCULATOR,
+    QUICK_PHRASES,
     SHARE_BORNO
 }
 
@@ -171,6 +173,7 @@ fun ReorderableToolbar(
             ToolbarAction.NUMBER_PAD to ToolbarItem(ToolbarAction.NUMBER_PAD, icon = Icons.Outlined.Dialpad, description = "Number Pad"),
             ToolbarAction.EMOJI_ROW_TOGGLE to ToolbarItem(ToolbarAction.EMOJI_ROW_TOGGLE, icon = Icons.Outlined.Mood, description = "Emoji Row"),
             ToolbarAction.CALCULATOR to ToolbarItem(ToolbarAction.CALCULATOR, icon = Icons.Outlined.Calculate, description = "Calculator"),
+            ToolbarAction.QUICK_PHRASES to ToolbarItem(ToolbarAction.QUICK_PHRASES, icon = Icons.Outlined.Bolt, description = "Quick Phrases"),
             ToolbarAction.SHARE_BORNO to ToolbarItem(ToolbarAction.SHARE_BORNO, icon = Icons.Outlined.Share, description = "Share Borno")
         )
     }
