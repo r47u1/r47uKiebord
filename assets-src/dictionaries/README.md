@@ -11,6 +11,8 @@
 - Build/audit tool: `tools/build_bn_dict.py` (corpus pipeline) and
   `tools/compile_bn_dict.py` (`.combined` → `.dict` compiler, byte-identical
   to the Rust `compile_dict`).
+- `bn.dict` is KBDC v6 (trigram sections); dictionaries without trigrams
+  still compile to v5 and the reader accepts v4/v5/v6.
 - CI regenerates `bn.dict` from this file on every build
   (`.github/workflows/test.yml`), and `dictionary-sync.yml` commits the
   regenerated binary back to the branch.
