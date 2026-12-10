@@ -64,6 +64,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val SELECTIVE_DELETE_ENABLED = booleanPreferencesKey("pref_selective_delete_enabled")
         val SELECTIVE_DELETE_MODE = stringPreferencesKey("pref_selective_delete_mode")
         val FAST_DELETE_ENABLED = booleanPreferencesKey("pref_fast_delete_enabled")
+        val UNDO_DELETION_ENABLED = booleanPreferencesKey("pref_undo_deletion_enabled")
         val VOLUME_KEY_GESTURES_ENABLED = booleanPreferencesKey("pref_volume_key_gestures_enabled")
         val VOLUME_KEY_GESTURE_ACTION = stringPreferencesKey("pref_volume_key_gesture_action")
 
@@ -171,6 +172,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 selectiveDeleteEnabled = prefs[PreferencesKeys.SELECTIVE_DELETE_ENABLED] ?: true,
                 selectiveDeleteMode = prefs[PreferencesKeys.SELECTIVE_DELETE_MODE] ?: KiebordPreferences.DELETE_MODE_WORD,
                 fastDeleteEnabled = prefs[PreferencesKeys.FAST_DELETE_ENABLED] ?: false,
+                undoDeletionEnabled = prefs[PreferencesKeys.UNDO_DELETION_ENABLED] ?: true,
                 volumeKeyGesturesEnabled = prefs[PreferencesKeys.VOLUME_KEY_GESTURES_ENABLED] ?: false,
                 volumeKeyGestureAction = prefs[PreferencesKeys.VOLUME_KEY_GESTURE_ACTION] ?: KiebordPreferences.VOLUME_ACTION_MOVE_CURSOR,
 
@@ -425,6 +427,10 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
 
     suspend fun updateFastDeleteEnabled(enabled: Boolean) {
         context.kiebordDataStore.edit { it[PreferencesKeys.FAST_DELETE_ENABLED] = enabled }
+    }
+
+    suspend fun updateUndoDeletionEnabled(enabled: Boolean) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.UNDO_DELETION_ENABLED] = enabled }
     }
 
     suspend fun updateSpacebarSwipeMode(mode: String) {

@@ -126,6 +126,8 @@ fun KeycapView(
     onDeleteSwipeEnd: () -> Unit = {},
     onDeleteSwipeCancel: () -> Unit = {},
     onDeleteLongPressEnd: () -> Unit = {},
+    onDeleteSwipeRightUndo: () -> Unit = {},
+    undoDeletionEnabled: Boolean = false,
     fastDeleteEnabled: Boolean = false,
     selectiveDeleteEnabled: Boolean = true,
     spacebarSwipeMode: String = KiebordPreferences.SPACEBAR_MODE_SWIPE_LAYOUT_HOLD_CURSOR,
@@ -205,6 +207,8 @@ fun KeycapView(
     val currentOnDeleteSwipeEnd = rememberUpdatedState(onDeleteSwipeEnd)
     val currentOnDeleteSwipeCancel = rememberUpdatedState(onDeleteSwipeCancel)
     val currentOnDeleteLongPressEnd = rememberUpdatedState(onDeleteLongPressEnd)
+    val currentOnDeleteSwipeRightUndo = rememberUpdatedState(onDeleteSwipeRightUndo)
+    val currentUndoDeletionEnabled = rememberUpdatedState(undoDeletionEnabled)
     val currentFastDeleteEnabled = rememberUpdatedState(fastDeleteEnabled)
     val currentSelectiveDeleteEnabled = rememberUpdatedState(selectiveDeleteEnabled)
     val currentSpacebarSwipeMode = rememberUpdatedState(spacebarSwipeMode)
@@ -263,10 +267,16 @@ fun KeycapView(
                             var isSpacebarTrackpadActive = false
                             var isGestureTyping = false
                             var isDeleteSwipeActive = false
+                            var isUndoSwipeArmed = false
                             var isFastDeleteArmed = false
                             val fastDeleteThresholdPx = with(density) { 56.dp.toPx() }
                             val fastDeleteCancelThresholdPx = with(density) { 20.dp.toPx() }
                             val deleteSwipeThresholdPx = maxOf(viewConfiguration.touchSlop, with(density) { 16.dp.toPx() })
+                            // Undo is the mirror of selective delete (swipe left), but needs a
+                            // longer, clearly horizontal swipe so a drifting backspace tap or
+                            // the start of a long-press hold cannot trigger it accidentally.
+                            val undoSwipeThresholdPx = maxOf(viewConfiguration.touchSlop, with(density) { 28.dp.toPx() })
+                            val undoSwipeCancelThresholdPx = with(density) { 10.dp.toPx() }
                             var gestureEnded = false
                             var lastTrackpadX = 0f
                             var lastTrackpadEventX = 0f
@@ -337,7 +347,10 @@ fun KeycapView(
                                     val wasMoreKeysActive = isMoreKeysActive
                                     isMoreKeysActive = false
                                 val delta = change.position - initialDownPos
-                                if (isFastDeleteArmed) {
+                                if (isUndoSwipeArmed) {
+                                    change.consume()
+                                    currentOnDeleteSwipeRightUndo.value()
+                                } else if (isFastDeleteArmed) {
                                     change.consume()
                                     currentOnFastDelete.value()
                                 } else if (isDeleteSwipeActive) {
@@ -384,7 +397,7 @@ fun KeycapView(
                             // 1. Sliding left selects range (Selective Delete)
                             // 2. Sliding up arms Fast Delete (deletes all text before cursor on release)
                             if (initialKey.type == KeyType.DELETE) {
-                                if (currentFastDeleteEnabled.value && !isDeleteSwipeActive) {
+                                if (currentFastDeleteEnabled.value && !isDeleteSwipeActive && !isUndoSwipeArmed) {
                                     if (delta.y < -fastDeleteThresholdPx && Math.abs(delta.y) > Math.abs(delta.x) * 1.25f) {
                                         if (!isFastDeleteArmed) {
                                             isFastDeleteArmed = true
@@ -401,7 +414,26 @@ fun KeycapView(
                                     }
                                 }
 
-                                if (!isFastDeleteArmed && !isDeleteLongPressActive && currentSelectiveDeleteEnabled.value) {
+                                if (currentUndoDeletionEnabled.value && !isFastDeleteArmed &&
+                                    !isDeleteLongPressActive && !isDeleteSwipeActive
+                                ) {
+                                    if (!isUndoSwipeArmed && delta.x > undoSwipeThresholdPx &&
+                                        Math.abs(delta.x) > Math.abs(delta.y) * 1.5f
+                                    ) {
+                                        isUndoSwipeArmed = true
+                                        longPressJob?.cancel()
+                                        isPressed = false
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        change.consume()
+                                    } else if (isUndoSwipeArmed) {
+                                        if (delta.x < undoSwipeCancelThresholdPx) {
+                                            isUndoSwipeArmed = false
+                                        }
+                                        change.consume()
+                                    }
+                                }
+
+                                if (!isFastDeleteArmed && !isUndoSwipeArmed && !isDeleteLongPressActive && currentSelectiveDeleteEnabled.value) {
                                     if (delta.x < -deleteSwipeThresholdPx) {
                                         if (!isDeleteSwipeActive) {
                                             isDeleteSwipeActive = true

@@ -47,6 +47,7 @@ data class KiebordPreferences(
     val selectiveDeleteEnabled: Boolean = true,
     val selectiveDeleteMode: String = DELETE_MODE_WORD,
     val fastDeleteEnabled: Boolean = false,
+    val undoDeletionEnabled: Boolean = true,
     val volumeKeyGesturesEnabled: Boolean = false,
     val volumeKeyGestureAction: String = VOLUME_ACTION_MOVE_CURSOR,
 

@@ -18,6 +18,7 @@ fun SmartGesturesScreen(
     onUpdateFastDeleteEnabled: (Boolean) -> Unit,
     onUpdateSelectiveDeleteEnabled: (Boolean) -> Unit,
     onUpdateSelectiveDeleteMode: (String) -> Unit,
+    onUpdateUndoDeletionEnabled: (Boolean) -> Unit = {},
     onUpdateCursorTrackpad: (Boolean) -> Unit,
     onUpdateSpacebarSwipeMode: (String) -> Unit,
     onUpdateVolumeKeyGesturesEnabled: (Boolean) -> Unit,
@@ -47,7 +48,7 @@ fun SmartGesturesScreen(
                 title = "Selective Delete",
                 subtitle = "Swiping left from backspace selects and deletes text",
                 checked = preferences.selectiveDeleteEnabled,
-                position = if (preferences.selectiveDeleteEnabled) GroupPosition.MIDDLE else GroupPosition.BOTTOM,
+                position = GroupPosition.MIDDLE,
                 onCheckedChange = onUpdateSelectiveDeleteEnabled
             )
 
@@ -64,10 +65,18 @@ fun SmartGesturesScreen(
                     title = "By Character",
                     subtitle = "Swiping left from backspace selects and deletes text character-by-character",
                     selected = preferences.selectiveDeleteMode == KiebordPreferences.DELETE_MODE_CHARACTER,
-                    position = GroupPosition.BOTTOM,
+                    position = GroupPosition.MIDDLE,
                     onSelect = { onUpdateSelectiveDeleteMode(KiebordPreferences.DELETE_MODE_CHARACTER) }
                 )
             }
+
+            SettingsToggleItem(
+                title = "Undo Deletion",
+                subtitle = "Swipe right from backspace (or tap the Undo pill) to restore deleted text",
+                checked = preferences.undoDeletionEnabled,
+                position = GroupPosition.BOTTOM,
+                onCheckedChange = onUpdateUndoDeletionEnabled
+            )
         }
 
         Spacer(modifier = Modifier.height(8.dp))

@@ -694,6 +694,9 @@ fun KiebordSettingsApp(
                             onUpdateSelectiveDeleteMode = { mode ->
                                 scope.launch { preferencesRepo.updateSelectiveDeleteMode(mode) }
                             },
+                            onUpdateUndoDeletionEnabled = { enabled ->
+                                scope.launch { preferencesRepo.updateUndoDeletionEnabled(enabled) }
+                            },
                             onUpdateCursorTrackpad = { enabled ->
                                 scope.launch { preferencesRepo.updateCursorTrackpadEnabled(enabled) }
                             },
