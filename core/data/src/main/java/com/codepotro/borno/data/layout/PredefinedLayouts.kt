@@ -419,7 +419,11 @@ object PredefinedLayouts {
                 listOf(
                     KeyDef("?১২৩", type = KeyType.SYMBOLS, widthWeight = 1.5f, slidingInput = true),
                     KeyDef(type = KeyType.SWITCH_LANGUAGE, icon = "globe", widthWeight = 1.0f),
-                    KeyDef(" ", type = KeyType.SPACE, icon = "space", widthWeight = 5.0f),
+                    // অ script toggle (Desh-style): tap to switch output between
+                    // Bangla transliteration and plain English without changing
+                    // layout. Intercepted in KiebordService.handleKeyTap via icon.
+                    KeyDef("অ", icon = "script_toggle", widthWeight = 1.0f),
+                    KeyDef(" ", type = KeyType.SPACE, icon = "space", widthWeight = 4.0f),
                     KeyDef(",", widthWeight = 1.0f, moreKeysColumns = 9, moreKeys = listOf(".", "।", ",", "?", "!", "#", ")", "(", "/", ";", "'", "@", ":", "-", "\"", "+", "%", "&", "ACTION_SETTINGS", "ACTION_ONE_HANDED")),
                     KeyDef(type = KeyType.ACTION, icon = "enter", widthWeight = 1.5f, moreKeys = listOf("ACTION_EMOJI"))
                 )
