@@ -117,6 +117,7 @@ import com.codepotro.borno.feature.ime.clipboard.SandboxedClipboardManager
 import com.codepotro.borno.feature.ime.clipboard.ScreenshotItem
 import com.codepotro.borno.feature.ime.clipboard.ScreenshotPermissionState
 import com.codepotro.borno.feature.ime.gesture.KeyCentroid
+import com.codepotro.borno.feature.ime.ui.calculator.CalculatorPanelView
 import com.codepotro.borno.feature.ime.ui.clipboard.ClipboardPanelView
 import com.codepotro.borno.feature.ime.ui.emoji.EmojiPanelView
 import com.codepotro.borno.feature.ime.ui.emoji.EmojiRowBar
@@ -364,6 +365,7 @@ fun KeyboardRootView(
         ToolbarAction.SETTINGS
     )
     val defaultDrawer = listOf(
+        ToolbarAction.CALCULATOR,
         ToolbarAction.RESIZER,
         ToolbarAction.FLOATING,
         ToolbarAction.NUMBER_ROW_TOGGLE,
@@ -553,6 +555,7 @@ fun KeyboardRootView(
 
     var isResizerOpen by remember { mutableStateOf(false) }
     var isTextEditOpen by remember { mutableStateOf(false) }
+    var isCalculatorOpen by remember { mutableStateOf(false) }
     var isToolsDrawerOpen by remember { mutableStateOf(false) }
     var isSuggestionsExpanded by remember { mutableStateOf(false) }
     var showNumberRow by remember(defaultShowNumberRow) { mutableStateOf(defaultShowNumberRow) }
@@ -923,6 +926,7 @@ fun KeyboardRootView(
             isToolbarOptionsVisible = false
             isEmojiOpen = false
             isTextEditOpen = false
+            isCalculatorOpen = false
             isClipboardOpen = false
             undoActionPillState = null
             isResizerOpen = false
@@ -981,7 +985,7 @@ fun KeyboardRootView(
 
     val emojiRowHeight = if (isLandscape) (37 * scaleFactor).coerceIn(30f, 44f).dp else (43 * scaleFactor).coerceIn(36f, 50f).dp
     val isEmojiRowVisible = showEmojiRow && !isEmojiSearchOpen && !isToolsDrawerOpen &&
-        !isSuggestionsExpanded && !isTextEditOpen && !isClipboardOpen && !isEmojiOpen
+        !isSuggestionsExpanded && !isTextEditOpen && !isClipboardOpen && !isEmojiOpen && !isCalculatorOpen
     val effectiveEmojiRowHeight = if (isEmojiRowVisible) emojiRowHeight else 0.dp
 
     fun calculateTotalKeyboardHeight(rowHeightDp: Dp): Dp {
@@ -1034,6 +1038,10 @@ fun KeyboardRootView(
     val activeRootHeight = if (isResizerOpen) maxOf(committedTotalHeight, resizerEnvelopeHeight) else committedTotalHeight
 
     val handleToolbarAction: (ToolbarAction) -> Unit = { action ->
+        // Any other tool replaces the calculator panel.
+        if (action != ToolbarAction.CALCULATOR) {
+            isCalculatorOpen = false
+        }
         when (action) {
             ToolbarAction.TEXT_EDIT -> {
                 isTextEditOpen = true
@@ -1181,6 +1189,16 @@ fun KeyboardRootView(
                 showEmojiRow = !showEmojiRow
                 onEmojiRowToggle?.invoke(showEmojiRow)
             }
+            ToolbarAction.CALCULATOR -> {
+                isCalculatorOpen = true
+                isToolsDrawerOpen = false
+                isToolbarOptionsVisible = false
+                isEmojiOpen = false
+                isTextEditOpen = false
+                isClipboardOpen = false
+                isResizerOpen = false
+                isSuggestionsExpanded = false
+            }
             ToolbarAction.SHARE_BORNO -> Unit
         }
     }
@@ -1198,6 +1216,7 @@ fun KeyboardRootView(
             ToolbarAction.RESIZER -> !isFloating && isResizerOpen
             ToolbarAction.CLIPBOARD -> isClipboardOpen
             ToolbarAction.TEXT_EDIT -> isTextEditOpen
+            ToolbarAction.CALCULATOR -> isCalculatorOpen
             ToolbarAction.NUMBER_PAD -> isNumberPadActive
             else -> false
         }
@@ -1266,7 +1285,23 @@ fun KeyboardRootView(
         val topBarStartInset = if (isFloating) 0.dp else oneHandedStart
         val topBarEndInset = if (isFloating) 0.dp else oneHandedEnd
 
-        if (isTextEditOpen) {
+        if (isCalculatorOpen) {
+            CalculatorPanelView(
+                onInsert = { text ->
+                    // onPasteClip is the generic commit path (finishComposing +
+                    // commitText + suggestion refresh in KiebordService), so the
+                    // calculator needs no service-side wiring of its own.
+                    onPasteClip(text)
+                    clipboardManager?.clearQuickPaste()
+                    undoActionPillState = UndoRedoPillState.CanUndo(text = text, isPaste = true)
+                    isCalculatorOpen = false
+                },
+                onClose = { isCalculatorOpen = false },
+                height = toolbarHeight + keyboardContentHeight,
+                modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset),
+                vibrationEnabled = vibrationEnabled
+            )
+        } else if (isTextEditOpen) {
             TextEditPanelView(
                 onTextAction = { action, isSelecting -> onTextAction(action, isSelecting) },
                 onClose = { isTextEditOpen = false },
