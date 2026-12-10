@@ -1,0 +1,92 @@
+name: Dictionary Sync
+
+# Regenerates the binary bn.dict from bn.combined and commits it back to the
+# same branch. Needed because the GitHub snapshot push used locally can only
+# push UTF-8 text, not the binary .dict.
+#
+# Why a separate workflow from test.yml:
+# - test.yml stays contents:read, so PR code (including forks, where the
+#   token is read-only anyway) never executes with a write token.
+# - This workflow only runs on push (never pull_request /
+#   pull_request_target), i.e. only on code already in this repository.
+#
+# Loop prevention (three independent layers):
+# 1. Pushes made with GITHUB_TOKEN do not trigger new workflow runs.
+# 2. The paths filter below does not include bn.dict, so even a PAT push
+#    of the generated file would not retrigger this workflow.
+# 3. The commit message carries [skip ci] and the job is skipped when the
+#    actor is github-actions[bot].
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - assets-src/dictionaries/bn.combined
+      - assets-src/dictionaries/bn.combined.d/**
+      - tools/compile_bn_dict.py
+      - .github/workflows/dictionary-sync.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never cancel a sync mid-push; queue per branch instead.
+concurrency:
+  group: dictionary-sync-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Compiler CLI:
+  #   python3 tools/compile_bn_dict.py compile <input.combined> <output.dict>
+  BN_COMBINED: assets-src/dictionaries/bn.combined
+  BN_DICT: feature/ime/src/main/assets/dictionaries/bn.dict
+
+jobs:
+  sync:
+    name: Regenerate and commit bn.dict
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0 # full history so the rebase-retry below can work
+          # persist-credentials defaults to true; required for the push.
+
+      # bn.combined is 12 MB; it is pushed in parts (bn.combined.d/) because
+      # the local GitHub snapshot push cannot carry a file that large.
+      # Reassemble it here; dictionary-sync commits the whole file and
+      # removes the parts, after which this step is a no-op.
+      - name: Assemble bn.combined from parts (if present)
+        run: |
+          if [ -d assets-src/dictionaries/bn.combined.d ]; then
+            cat assets-src/dictionaries/bn.combined.d/part-* > "$BN_COMBINED"
+          fi
+
+      - name: Compile bn.dict from bn.combined
+        run: python3 tools/compile_bn_dict.py compile "$BN_COMBINED" "$BN_DICT"
+
+      - name: Commit bn.combined and bn.dict if changed
+        run: |
+          # Once assembled, the parts are redundant: the whole bn.combined
+          # is committed instead (git has no size problem with it).
+          rm -rf assets-src/dictionaries/bn.combined.d
+          if [ -z "$(git status --porcelain -- "$BN_COMBINED" "$BN_DICT" assets-src/dictionaries/bn.combined.d)" ]; then
+            echo "Dictionary already up to date; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Stage only the dictionary files, never anything else the
+          # build may have produced (e.g. en_sample.dict, .so files).
+          git add -- "$BN_COMBINED" "$BN_DICT" assets-src/dictionaries/bn.combined.d
+          git commit -m "chore(dict): regenerate bn.dict from bn.combined [skip ci]"
+          if ! git push origin "HEAD:${{ github.ref_name }}"; then
+            # Branch moved while we were compiling: rebase once and retry.
+            # If the newer commit also changed bn.combined, its own push
+            # triggers another sync that brings bn.dict fully up to date.
+            git pull --rebase origin "${{ github.ref_name }}"
+            git push origin "HEAD:${{ github.ref_name }}"
+          fi
