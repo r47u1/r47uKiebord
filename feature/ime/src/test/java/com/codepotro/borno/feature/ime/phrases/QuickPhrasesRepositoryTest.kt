@@ -130,6 +130,26 @@ class QuickPhrasesRepositoryTest {
     }
 
     @Test
+    fun sanitizeAndMoveLogic() {
+        assertEquals("Hello world", QuickPhraseLogic.sanitizeTitle("  Hello   world ", "x"))
+        assertEquals("First line", QuickPhraseLogic.sanitizeTitle("", "First line\nsecond"))
+        assertEquals("trimmed", QuickPhraseLogic.sanitizeText("  trimmed\n"))
+
+        val phrases = listOf(
+            QuickPhrase(id = "a", title = "A", text = "a", sortOrder = 0),
+            QuickPhrase(id = "b", title = "B", text = "b", sortOrder = 1)
+        )
+        assertEquals(
+            listOf("b", "a"),
+            QuickPhraseLogic.moved(phrases, "a", 1).map { it.id }
+        )
+        assertEquals(
+            listOf("a", "b"),
+            QuickPhraseLogic.moved(phrases, "missing", 1).map { it.id }
+        )
+    }
+
+    @Test
     fun toolbarActionAndDrawerDefault() {
         assertNotNull(ToolbarAction.QUICK_PHRASES)
         assertEquals(ToolbarAction.QUICK_PHRASES, ToolbarAction.valueOf("QUICK_PHRASES"))
