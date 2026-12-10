@@ -385,14 +385,6 @@
           "slidingInput": true
         },
         {
-          "label": ",",
-          "widthWeight": 1.0,
-          "moreKeys": [
-            "ACTION_SETTINGS",
-            "ACTION_ONE_HANDED"
-          ]
-        },
-        {
           "type": "SWITCH_LANGUAGE",
           "icon": "globe",
           "widthWeight": 1.0
@@ -401,13 +393,14 @@
           "label": " ",
           "type": "SPACE",
           "icon": "space",
-          "widthWeight": 4.0
+          "widthWeight": 5.0
         },
         {
-          "label": ".",
+          "label": ",",
           "widthWeight": 1.0,
-          "moreKeysColumns": 8,
+          "moreKeysColumns": 9,
           "moreKeys": [
+            ".",
             ",",
             "?",
             "!",
@@ -423,7 +416,9 @@
             "\"",
             "+",
             "%",
-            "&"
+            "&",
+            "ACTION_SETTINGS",
+            "ACTION_ONE_HANDED"
           ]
         },
         {
