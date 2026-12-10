@@ -140,7 +140,10 @@ fun KeycapView(
     gestureTypingEnabled: Boolean = true,
     longPressDelayMs: Long = 300L,
     longPressPrimaryShortcutsEnabled: Boolean = true,
-    longPressPrimaryShortcutsSecondary: Boolean = true
+    longPressPrimaryShortcutsSecondary: Boolean = true,
+    // অ script toggle state: false = Bangla output active (underlined),
+    // true = English output (dimmed). Only affects the script_toggle key.
+    phoneticEnglishMode: Boolean = false
 ) {
     val colorScheme = KiebordTheme.colorScheme
     val density = LocalDensity.current
@@ -234,7 +237,7 @@ fun KeycapView(
     val currentLongPressPrimaryShortcutsSecondary = rememberUpdatedState(longPressPrimaryShortcutsSecondary)
     val currentShiftState = rememberUpdatedState(shiftState)
 
-    val isSpecialNoPopupKey = key.type == KeyType.SPACE || key.commitText == "\u200C" || displaySymbolLabel.contains("ZWNJ") || displaySymbolLabel.contains("\n")
+    val isSpecialNoPopupKey = key.type == KeyType.SPACE || key.icon == "script_toggle" || key.commitText == "\u200C" || displaySymbolLabel.contains("ZWNJ") || displaySymbolLabel.contains("\n")
     val showCircularPopup = showKeyPopups && isPressed && key.type == KeyType.CHARACTER && !isSlidingSymbolMode && !isSlidingShiftMode && !isMoreKeysActive && !isSpecialNoPopupKey
 
     // Key styling: cleanly toggles between keyborder mode (keycap boxes) and flat mode (no boxes except accent pills)
@@ -854,6 +857,32 @@ fun KeycapView(
                 }
             }
             else -> {
+                if (key.icon == "script_toggle") {
+                    // Desh-style অ toggle: green underline while Bangla output
+                    // is active, dimmed with no underline in English mode.
+                    Text(
+                        text = "অ",
+                        color = if (phoneticEnglishMode) {
+                            foregroundColor.copy(alpha = 0.45f)
+                        } else {
+                            foregroundColor
+                        },
+                        fontSize = (22.5f * fontScaleFactor).coerceAtLeast(8.5f).sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = KiebordTheme.fontFamily,
+                        maxLines = 1
+                    )
+                    if (!phoneticEnglishMode) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = (7f * fontScaleFactor).dp)
+                                .size(width = (18f * fontScaleFactor).dp, height = 2.5.dp)
+                                .clip(RoundedCornerShape(percent = 50))
+                                .background(Color(0xFF2ECC71))
+                        )
+                    }
+                } else {
                 val isBangla = isBanglaText(displaySymbolLabel)
                 val isMultiline = displaySymbolLabel.contains("\n")
                 val baseCharSize = if (isMultiline) {
@@ -889,6 +918,7 @@ fun KeycapView(
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                 )
+                }
             }
         }
     }
