@@ -78,25 +78,35 @@ impl DictMetadata {
     }
 }
 
-/// Parsed metadata, unigram, and bigram data from a `.combined` file.
+/// Parsed metadata, unigram, bigram, and trigram data from a `.combined` file.
 #[derive(Default, Debug, Clone)]
 pub struct CombinedDictData {
     pub metadata: DictMetadata,
     pub unigrams: Vec<(String, u8)>,
     pub bigrams: HashMap<String, Vec<(String, u8)>>,
+    /// (word two back, previous word) -> ranked followers.
+    pub trigrams: HashMap<(String, String), Vec<(String, u8)>>,
 }
 
 pub struct CombinedParser;
 
 impl CombinedParser {
-    /// Parses `.combined` format text (with optional header metadata, `word=...,f=...`, `bigram=...,f=...`, `prev_word[0]=...`).
+    /// Parses `.combined` format text (with optional header metadata,
+    /// `word=...,f=...`, `bigram=...,f=...` + `prev_word[0]=...`, and
+    /// `trigram=...,f=...` + `prev_word[1]=...` + `prev_word[0]=...`, where
+    /// prev_word[0] is the immediately preceding word and prev_word[1] the
+    /// word before it).
     pub fn parse_str(content: &str) -> CombinedDictData {
         let mut metadata = DictMetadata::default();
         let mut unigrams = Vec::new();
         let mut bigrams: HashMap<String, Vec<(String, u8)>> = HashMap::new();
+        let mut trigrams: HashMap<(String, String), Vec<(String, u8)>> = HashMap::new();
 
         let mut curr_bigram: Option<String> = None;
         let mut curr_bigram_f: u8 = 0;
+        let mut curr_trigram: Option<String> = None;
+        let mut curr_trigram_f: u8 = 0;
+        let mut curr_prev2: Option<String> = None;
 
         for line in content.lines() {
             let trimmed = line.trim();
@@ -118,6 +128,8 @@ impl CombinedParser {
                         }
                         unigrams.push((w.to_string(), freq));
                         curr_bigram = None;
+                        curr_trigram = None;
+                        curr_prev2 = None;
                     }
                 }
             } else if trimmed.starts_with("bigram=") {
@@ -134,11 +146,44 @@ impl CombinedParser {
                         }
                         curr_bigram = Some(bw.to_string());
                         curr_bigram_f = freq;
+                        curr_trigram = None;
+                        curr_prev2 = None;
+                    }
+                }
+            } else if trimmed.starts_with("trigram=") {
+                let parts: Vec<&str> = trimmed.split(',').collect();
+                if let Some(t_part) = parts.first() {
+                    if let Some(tw) = t_part.strip_prefix("trigram=") {
+                        let mut freq = 0u8;
+                        for p in &parts[1..] {
+                            if let Some(f_str) = p.strip_prefix("f=") {
+                                if let Ok(f_val) = f_str.parse::<u16>() {
+                                    freq = f_val.min(255) as u8;
+                                }
+                            }
+                        }
+                        curr_trigram = Some(tw.to_string());
+                        curr_trigram_f = freq;
+                        curr_prev2 = None;
+                        curr_bigram = None;
+                    }
+                }
+            } else if trimmed.starts_with("prev_word[1]=") {
+                if let Some(pw) = trimmed.strip_prefix("prev_word[1]=") {
+                    if curr_trigram.is_some() {
+                        curr_prev2 = Some(pw.to_string());
                     }
                 }
             } else if trimmed.starts_with("prev_word[0]=") {
                 if let Some(pw) = trimmed.strip_prefix("prev_word[0]=") {
-                    if let Some(ref bg) = curr_bigram {
+                    if let (Some(ref tg), Some(ref prev2)) = (&curr_trigram, &curr_prev2) {
+                        trigrams
+                            .entry((prev2.clone(), pw.to_string()))
+                            .or_default()
+                            .push((tg.clone(), curr_trigram_f));
+                        curr_trigram = None;
+                        curr_prev2 = None;
+                    } else if let Some(ref bg) = curr_bigram {
                         bigrams.entry(pw.to_string()).or_default().push((bg.clone(), curr_bigram_f));
                         curr_bigram = None;
                     }
@@ -152,11 +197,15 @@ impl CombinedParser {
         for list in bigrams.values_mut() {
             list.sort_by(|a, b| b.1.cmp(&a.1));
         }
+        for list in trigrams.values_mut() {
+            list.sort_by(|a, b| b.1.cmp(&a.1));
+        }
 
         CombinedDictData {
             metadata,
             unigrams,
             bigrams,
+            trigrams,
         }
     }
 }
@@ -197,5 +246,32 @@ word=আমি,f=100
         assert_eq!(amader_bigrams.len(), 3);
         assert_eq!(amader_bigrams[0], ("এই".to_string(), 4));
         assert_eq!(amader_bigrams[1], ("আগ্রহের".to_string(), 3));
+    }
+
+    #[test]
+    fn test_parse_combined_trigrams() {
+        let sample = "word=আমি,f=200
+word=ভালো,f=180
+word=আছি,f=190
+word=করে,f=170
+  bigram=করে,f=90
+  prev_word[0]=ভালো
+  trigram=আছি,f=120
+  prev_word[1]=আমি
+  prev_word[0]=ভালো
+  trigram=করে,f=40
+  prev_word[1]=আমি
+  prev_word[0]=ভালো";
+
+        let data = CombinedParser::parse_str(sample);
+        // The bigram block still parses as a bigram, not a trigram.
+        assert_eq!(data.bigrams.get("ভালো").unwrap()[0], ("করে".to_string(), 90));
+        let followers = data
+            .trigrams
+            .get(&("আমি".to_string(), "ভালো".to_string()))
+            .unwrap();
+        assert_eq!(followers.len(), 2);
+        assert_eq!(followers[0], ("আছি".to_string(), 120));
+        assert_eq!(followers[1], ("করে".to_string(), 40));
     }
 }

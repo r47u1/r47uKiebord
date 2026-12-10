@@ -4,11 +4,11 @@
 The previous bn.dict had 75,310 words but 91% of them shared frequency 100
 and only 7,379 bigrams, so suggestion ranking was mostly arbitrary.  This
 script keeps the existing vocabulary, replaces the frequencies with real
-corpus frequencies, adds frequent missing words, and builds a rich bigram
-table.  It writes:
+corpus frequencies, adds frequent missing words, and builds rich bigram
+and trigram tables.  It writes:
 
     assets-src/dictionaries/bn.combined   (source of truth, with provenance)
-    feature/ime/src/main/assets/dictionaries/bn.dict   (compiled, KBDC v5)
+    feature/ime/src/main/assets/dictionaries/bn.dict   (compiled, KBDC v6)
 
 Corpora (downloaded to a cache dir, sha256-pinned, retrieved 2026-12-10):
 
@@ -41,6 +41,10 @@ Method summary (constants below):
     0.65*c_subs/B_subs + 0.35*c_wiki/B_wiki, capped at 24/18/12/8 per
     head by head frequency, with count thresholds; remaining slots are
     filled with the previous dictionary's bigrams at low frequency.
+  * Trigram followers of (prev2, prev1) pairs use the same interpolated
+    joint frequency over trigram tokens; kept when subs>=4 or wiki>=20
+    or (subs>=3 and wiki>=8), capped at 8 followers per pair. This gives
+    two-word-context prediction (আমি ভালো -> আছি) with bigram backoff.
 
 Runtime is a few minutes (mostly WikiMatrix tokenisation).  The seed
 dictionary supplies the retained vocabulary, so run this against the
@@ -72,7 +76,7 @@ SMOOTHING = 0.3           # add-alpha pseudo-count per corpus
 ADD_MIN_FREQ = 90         # add missing words at/above this mapped frequency
 ADD_COMPOSED_MIN_FREQ = 60
 BUILD_DATE = 1796860800   # 2026-12-10 00:00 UTC, fixed for reproducibility
-DICT_VERSION = 2
+DICT_VERSION = 3
 
 SOURCES = {
     "subs": {
@@ -227,6 +231,29 @@ def count_bigrams(path, token_to_id, wiki=False):
                     counts[(prev_id << 20) | cur_id] += 1
                     total += 1
                 prev_id = cur_id
+    return counts, total
+
+
+def count_trigrams(path, token_to_id, wiki=False):
+    """Trigram counts keyed by (prev2_id << 40) | (prev1_id << 20) | next_id."""
+    counts = collections.Counter()
+    total = 0
+    with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            line = normalize_line(line)
+            if wiki:
+                line = clean_wiki_line(line)
+            prev2_id = prev1_id = None
+            for tok, adjacent in iter_tokens(line):
+                cur_id = token_to_id.get(tok) if tok else None
+                if adjacent and prev2_id is not None and prev1_id is not None \
+                        and cur_id is not None:
+                    counts[(prev2_id << 40) | (prev1_id << 20) | cur_id] += 1
+                    total += 1
+                if adjacent:
+                    prev2_id, prev1_id = prev1_id, cur_id
+                else:
+                    prev2_id, prev1_id = None, cur_id
     return counts, total
 
 
@@ -415,6 +442,51 @@ def main(argv=None):
     n_followers = sum(len(v) for v in bigrams.values())
     print("bigrams: %d heads, %d followers" % (len(bigrams), n_followers))
 
+    # --- trigrams ---------------------------------------------------------
+    tri_subs, t_subs = count_trigrams(paths["subs"], token_to_id)
+    print("subs trigrams in vocab: %d tokens, %d distinct"
+          % (t_subs, len(tri_subs)))
+    tri_wiki, t_wiki = count_trigrams(paths["wiki"], token_to_id, wiki=True)
+    print("wiki trigrams in vocab: %d tokens, %d distinct"
+          % (t_wiki, len(tri_wiki)))
+
+    pair_followers = collections.defaultdict(dict)  # (p2, p1) -> {next: [cs, cw]}
+    for key, c in tri_subs.items():
+        pair_followers[(vocab[key >> 40], vocab[(key >> 20) & 0xFFFFF])][
+            vocab[key & 0xFFFFF]] = [c, 0]
+    for key, c in tri_wiki.items():
+        entry = pair_followers[(vocab[key >> 40], vocab[(key >> 20) & 0xFFFFF])].get(
+            vocab[key & 0xFFFFF])
+        if entry is None:
+            pair_followers[(vocab[key >> 40], vocab[(key >> 20) & 0xFFFFF])][
+                vocab[key & 0xFFFFF]] = [0, c]
+        else:
+            entry[1] = c
+    del tri_subs, tri_wiki
+
+    def tri_joint(cs, cw):
+        return SUBS_WEIGHT * cs / t_subs + WIKI_WEIGHT * cw / t_wiki
+
+    tri_j_max = max(tri_joint(cs, cw)
+                    for d in pair_followers.values() for cs, cw in d.values())
+
+    trigrams = {}
+    for pair, cand_map in pair_followers.items():
+        cand = [(nxt, cs, cw) for nxt, (cs, cw) in cand_map.items()
+                if cs >= 4 or cw >= 20 or (cs >= 3 and cw >= 8)]
+        if not cand:
+            continue
+        cand.sort(key=lambda x: (-tri_joint(x[1], x[2]), -x[1], x[0]))
+        ranked = []
+        for nxt, cs, cw in cand[:8]:
+            f = round(255 - 65 * math.log10(tri_j_max / tri_joint(cs, cw)))
+            ranked.append([nxt, max(8, min(255, f))])
+        for i in range(1, len(ranked)):
+            ranked[i][1] = min(ranked[i][1], ranked[i - 1][1])
+        trigrams[pair] = [(nxt, f) for nxt, f in ranked]
+    n_tri_followers = sum(len(v) for v in trigrams.values())
+    print("trigrams: %d pairs, %d followers" % (len(trigrams), n_tri_followers))
+
     # --- write .combined ---------------------------------------------------
     header = """\
 # Kiebord Bangla dictionary -- source of truth.  Regenerate with:
@@ -426,7 +498,10 @@ def main(argv=None):
 #
 # Vocabulary: previous bn.dict ({old_words} words, retained in full) plus
 # {additions} frequent missing words from the corpora below.
-# Frequencies and bigrams: real corpus statistics, log-scaled to 1..255
+# Frequencies, bigrams, and trigrams: real corpus statistics,
+# log-scaled to 1..255. Trigrams: {tri_pairs} (prev2, prev1) pairs,
+# {tri_followers} followers, same corpora/weights as bigrams; kept when
+# subs>=4 or wiki>=20 or (subs>=3 and wiki>=8), capped at 8 per pair.
 # (see tools/build_bn_dict.py for the exact method and parameters).
 #
 # Sources (retrieved 2026-12-10, sha256-pinned in the build script):
@@ -440,6 +515,7 @@ def main(argv=None):
 # Dictionary data license: CC BY-SA 4.0.
 name=Kiebord Bangla Word Dictionary;author=Kiebord contributors;version={version};date={date};license=CC BY-SA 4.0;
 """.format(old_words=len(old_freq), additions=len(additions),
+           tri_pairs=len(trigrams), tri_followers=n_tri_followers,
            version=DICT_VERSION, date=BUILD_DATE)
 
     lines = [header.rstrip("\n")]
@@ -448,6 +524,11 @@ name=Kiebord Bangla Word Dictionary;author=Kiebord contributors;version={version
         for nxt, f in bigrams.get(w, []):
             lines.append("  bigram=%s,f=%d" % (nxt, f))
             lines.append("  prev_word[0]=%s" % w)
+    for prev2, prev1 in sorted(trigrams):
+        for nxt, f in trigrams[(prev2, prev1)]:
+            lines.append("  trigram=%s,f=%d" % (nxt, f))
+            lines.append("  prev_word[1]=%s" % prev2)
+            lines.append("  prev_word[0]=%s" % prev1)
     text = "\n".join(lines) + "\n"
     os.makedirs(os.path.dirname(args.out_combined), exist_ok=True)
     with open(args.out_combined, "w", encoding="utf-8") as fh:
@@ -456,8 +537,8 @@ name=Kiebord Bangla Word Dictionary;author=Kiebord contributors;version={version
 
     # Compile from the generated text itself, so .combined and .dict are
     # guaranteed consistent.
-    meta, unigrams, parsed_bigrams = parse_combined(text)
-    data = compile_combined(meta, unigrams, parsed_bigrams)
+    meta, unigrams, parsed_bigrams, parsed_trigrams = parse_combined(text)
+    data = compile_combined(meta, unigrams, parsed_bigrams, parsed_trigrams)
     os.makedirs(os.path.dirname(args.out_dict), exist_ok=True)
     with open(args.out_dict, "wb") as fh:
         fh.write(data)

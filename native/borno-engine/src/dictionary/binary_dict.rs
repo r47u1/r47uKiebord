@@ -5,7 +5,11 @@ use std::collections::{BinaryHeap, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAGIC: u32 = 0x4B42_4443; // "KBDC" (Kiebord Dictionary Core)
-pub const VERSION: u16 = 5;
+/// Latest format version written by `compile_combined` when the source has
+/// trigram data. Sources without trigrams still compile to v5, and the
+/// reader accepts v4, v5, and v6.
+pub const VERSION: u16 = 6;
+pub const VERSION_NO_TRIGRAMS: u16 = 5;
 pub const FLAG_LABELS_U8: u16 = 1;
 pub const FLAG_DEGREE_U8: u16 = 2;
 pub const MAX_SYMBOLS: usize = 256;
@@ -51,6 +55,13 @@ pub struct BinaryDict<'a> {
     bigram_followers_off: usize,
     _bigram_freqs_off: usize,
     bigram_head_count: usize,
+    // Trigram sections (v6 only; zeroed for v4/v5 dictionaries).
+    trigram_pair_nodes_off: usize,
+    trigram_run_start_off: usize,
+    trigram_followers_off: usize,
+    trigram_freqs_off: usize,
+    trigram_count: usize,
+    trigram_pair_count: usize,
     meta_off: usize,
     meta_len: usize,
 }
@@ -70,6 +81,20 @@ impl<'a> BinaryDict<'a> {
             let clean_prev = prev.trim();
             if !clean_prev.is_empty() {
                 vocab_set.insert(clean_prev.to_string());
+            }
+            for (nw, _) in cands {
+                let clean_nw = nw.trim();
+                if !clean_nw.is_empty() {
+                    vocab_set.insert(clean_nw.to_string());
+                }
+            }
+        }
+        for ((prev2, prev1), cands) in &data.trigrams {
+            for w in [prev2, prev1] {
+                let clean = w.trim();
+                if !clean.is_empty() {
+                    vocab_set.insert(clean.to_string());
+                }
             }
             for (nw, _) in cands {
                 let clean_nw = nw.trim();
@@ -254,6 +279,46 @@ impl<'a> BinaryDict<'a> {
         bigram_run_start.push(bigram_followers.len() as u32);
         let total_bigrams = bigram_followers.len();
 
+        // 8b. Sparse trigram section: (prev2_node, prev1_node) pairs sorted
+        // lexicographically, followers ranked by frequency (cap 8 per pair).
+        let mut pair_trigrams: Vec<((u32, u32), Vec<(u32, u8)>)> = Vec::new();
+        for ((prev2, prev1), cands) in &data.trigrams {
+            if let (Some(&p2_node), Some(&p1_node)) = (
+                word_to_node.get(prev2.as_str()),
+                word_to_node.get(prev1.as_str()),
+            ) {
+                let mut sorted_cands = cands.clone();
+                sorted_cands.sort_by(|a, b| b.1.cmp(&a.1));
+                let mut followers = Vec::new();
+                for (nw, f) in sorted_cands.into_iter().take(8) {
+                    if let Some(&nw_node) = word_to_node.get(nw.as_str()) {
+                        followers.push((nw_node, f));
+                    }
+                }
+                if !followers.is_empty() {
+                    pair_trigrams.push(((p2_node, p1_node), followers));
+                }
+            }
+        }
+        pair_trigrams.sort_by_key(|(pair, _)| *pair);
+
+        let trigram_pair_count = pair_trigrams.len();
+        let has_trigrams = trigram_pair_count > 0;
+        let mut trigram_pair_nodes: Vec<(u32, u32)> = Vec::with_capacity(trigram_pair_count);
+        let mut trigram_run_start: Vec<u32> = Vec::with_capacity(trigram_pair_count + 1);
+        let mut trigram_followers: Vec<u32> = Vec::new();
+        let mut trigram_freqs: Vec<u8> = Vec::new();
+        for (pair, followers) in pair_trigrams {
+            trigram_pair_nodes.push(pair);
+            trigram_run_start.push(trigram_followers.len() as u32);
+            for (fn_node, freq) in followers {
+                trigram_followers.push(fn_node);
+                trigram_freqs.push(freq);
+            }
+        }
+        trigram_run_start.push(trigram_followers.len() as u32);
+        let total_trigrams = trigram_followers.len();
+
         // 9. Resolve metadata & calculate section offsets
         let mut meta = data.metadata.clone();
         if meta.date == 0 {
@@ -264,9 +329,15 @@ impl<'a> BinaryDict<'a> {
         }
         let meta_bytes = meta.to_header_string().into_bytes();
 
-        let header_bytes = 4 + 2 + 2 + 4 * 6 + 12 * 4;
+        // v6 header: 8 counts + 16 section offsets. v5 (no trigrams):
+        // 6 counts + 12 offsets, byte-identical to the previous format.
+        let header_bytes = if has_trigrams {
+            4 + 2 + 2 + 4 * 8 + 16 * 4
+        } else {
+            4 + 2 + 2 + 4 * 6 + 12 * 4
+        };
         let mut cursor = header_bytes;
-        let mut offsets = [0u32; 12];
+        let mut offsets = [0u32; 16];
 
         let mut alloc_section = |size: usize| -> u32 {
             let at = cursor;
@@ -286,11 +357,19 @@ impl<'a> BinaryDict<'a> {
         offsets[9] = alloc_section(total_bigrams * 4); // bigram_followers
         offsets[10] = alloc_section(total_bigrams); // bigram_freqs
         offsets[11] = alloc_section(4 + meta_bytes.len()); // metadata section (u32 len + utf8 bytes)
+        if has_trigrams {
+            offsets[12] = alloc_section(trigram_pair_count * 8); // trigram pair (prev2, prev1) nodes
+            offsets[13] = alloc_section((trigram_pair_count + 1) * 4); // trigram_run_start
+            offsets[14] = alloc_section(total_trigrams * 4); // trigram_followers
+            offsets[15] = alloc_section(total_trigrams); // trigram_freqs
+        }
 
         // 10. Write binary output
         let mut out = Vec::with_capacity(cursor);
         out.extend_from_slice(&MAGIC.to_be_bytes());
-        out.extend_from_slice(&VERSION.to_be_bytes());
+        out.extend_from_slice(
+            &(if has_trigrams { VERSION } else { VERSION_NO_TRIGRAMS }).to_be_bytes(),
+        );
         let flags = (if labels_are_u8 { FLAG_LABELS_U8 } else { 0 }) | FLAG_DEGREE_U8;
         out.extend_from_slice(&flags.to_be_bytes());
         out.extend_from_slice(&(word_count as u32).to_be_bytes());
@@ -299,8 +378,13 @@ impl<'a> BinaryDict<'a> {
         out.extend_from_slice(&(symbol_count as u32).to_be_bytes());
         out.extend_from_slice(&(total_bigrams as u32).to_be_bytes());
         out.extend_from_slice(&(bigram_head_count as u32).to_be_bytes());
+        if has_trigrams {
+            out.extend_from_slice(&(total_trigrams as u32).to_be_bytes());
+            out.extend_from_slice(&(trigram_pair_count as u32).to_be_bytes());
+        }
 
-        for off in offsets {
+        let offset_count = if has_trigrams { 16 } else { 12 };
+        for off in &offsets[..offset_count] {
             out.extend_from_slice(&off.to_be_bytes());
         }
 
@@ -382,6 +466,31 @@ impl<'a> BinaryDict<'a> {
         // Section 11: metadata
         out.extend_from_slice(&(meta_bytes.len() as u32).to_be_bytes());
         out.extend_from_slice(&meta_bytes);
+        while out.len() < offsets[12] as usize && has_trigrams { out.push(0); }
+
+        if has_trigrams {
+            // Section 12: trigram pair nodes (prev2, prev1)
+            for &(p2, p1) in &trigram_pair_nodes {
+                out.extend_from_slice(&p2.to_be_bytes());
+                out.extend_from_slice(&p1.to_be_bytes());
+            }
+            while out.len() < offsets[13] as usize { out.push(0); }
+
+            // Section 13: trigram_run_start
+            for &bs in &trigram_run_start {
+                out.extend_from_slice(&bs.to_be_bytes());
+            }
+            while out.len() < offsets[14] as usize { out.push(0); }
+
+            // Section 14: trigram_followers
+            for &tf in &trigram_followers {
+                out.extend_from_slice(&tf.to_be_bytes());
+            }
+            while out.len() < offsets[15] as usize { out.push(0); }
+
+            // Section 15: trigram_freqs
+            out.extend_from_slice(&trigram_freqs);
+        }
         while out.len() < cursor { out.push(0); }
 
         out
@@ -400,8 +509,12 @@ impl<'a> BinaryDict<'a> {
         }
 
         let version = u16::from_be_bytes(bytes[4..6].try_into().unwrap());
-        if version != VERSION && version != 4 {
+        if version != VERSION && version != VERSION_NO_TRIGRAMS && version != 4 {
             return Err("Unsupported binary dict version");
+        }
+        let has_trigrams = version >= 6;
+        if has_trigrams && bytes.len() < 4 + 2 + 2 + 4 * 8 + 16 * 4 {
+            return Err("Binary dict too small");
         }
 
         let flags = u16::from_be_bytes(bytes[6..8].try_into().unwrap());
@@ -414,13 +527,28 @@ impl<'a> BinaryDict<'a> {
 
         let labels_are_u8 = flags & FLAG_LABELS_U8 != 0;
 
-        let mut offsets = [0usize; 11];
-        for i in 0..11 {
-            offsets[i] = u32::from_be_bytes(bytes[32 + i * 4..36 + i * 4].try_into().unwrap()) as usize;
+        // v6 inserts two extra counts after the bigram counts, shifting the
+        // offsets table by 8 bytes.
+        let counts_end = if has_trigrams { 40 } else { 32 };
+        let (trigram_count, trigram_pair_count) = if has_trigrams {
+            (
+                u32::from_be_bytes(bytes[32..36].try_into().unwrap()) as usize,
+                u32::from_be_bytes(bytes[36..40].try_into().unwrap()) as usize,
+            )
+        } else {
+            (0, 0)
+        };
+
+        let mut offsets = [0usize; 16];
+        let offset_count = if has_trigrams { 16 } else { 11 };
+        for i in 0..offset_count {
+            let at = counts_end + i * 4;
+            offsets[i] = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
         }
 
-        let (meta_off, meta_len) = if version >= 5 && bytes.len() >= 32 + 12 * 4 {
-            let m_off = u32::from_be_bytes(bytes[32 + 11 * 4..36 + 11 * 4].try_into().unwrap()) as usize;
+        let (meta_off, meta_len) = if version >= 5 && bytes.len() >= counts_end + 12 * 4 {
+            let m_at = counts_end + 11 * 4;
+            let m_off = u32::from_be_bytes(bytes[m_at..m_at + 4].try_into().unwrap()) as usize;
             if m_off + 4 <= bytes.len() {
                 let m_len = u32::from_be_bytes(bytes[m_off..m_off + 4].try_into().unwrap()) as usize;
                 (m_off, m_len)
@@ -458,6 +586,12 @@ impl<'a> BinaryDict<'a> {
             bigram_followers_off: offsets[9],
             _bigram_freqs_off: offsets[10],
             bigram_head_count,
+            trigram_pair_nodes_off: offsets[12],
+            trigram_run_start_off: offsets[13],
+            trigram_followers_off: offsets[14],
+            trigram_freqs_off: offsets[15],
+            trigram_count,
+            trigram_pair_count,
             meta_off,
             meta_len,
         })
@@ -803,6 +937,80 @@ impl<'a> BinaryDict<'a> {
         for i in start..end {
             if let Some(w) = self.word_at(self.bigram_follower(i)) {
                 results.push((w, self.bigram_freq(i)));
+            }
+        }
+        results
+    }
+
+    pub fn trigram_count(&self) -> usize {
+        self.trigram_count
+    }
+
+    pub fn trigram_pair_count(&self) -> usize {
+        self.trigram_pair_count
+    }
+
+    fn word_node(&self, word: &str) -> Option<u32> {
+        let normalized = normalize_bengali(word.trim());
+        let clean = normalized.to_lowercase();
+        match self.find_node(&clean).or_else(|| self.find_node(&normalized)) {
+            Some(node) if self.is_word(node) => Some(node),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn trigram_pair(&self, idx: usize) -> (u32, u32) {
+        let off = self.trigram_pair_nodes_off + idx * 8;
+        (
+            u32::from_be_bytes(self.bytes[off..off + 4].try_into().unwrap()),
+            u32::from_be_bytes(self.bytes[off + 4..off + 8].try_into().unwrap()),
+        )
+    }
+
+    fn find_trigram_pair(&self, pair: (u32, u32)) -> Option<usize> {
+        if self.trigram_pair_count == 0 {
+            return None;
+        }
+        let mut lo = 0isize;
+        let mut hi = self.trigram_pair_count as isize - 1;
+        while lo <= hi {
+            let mid = ((lo + hi) >> 1) as usize;
+            match self.trigram_pair(mid).cmp(&pair) {
+                Ordering::Less => lo = mid as isize + 1,
+                Ordering::Greater => hi = mid as isize - 1,
+                Ordering::Equal => return Some(mid),
+            }
+        }
+        None
+    }
+
+    /// All trigram followers of (`prev2_word`, `prev_word`) with their
+    /// frequencies, in stored (frequency-descending) order. Empty when the
+    /// dictionary has no trigram section (v4/v5) or the pair is unknown.
+    pub fn trigram_followers(&self, prev2_word: &str, prev_word: &str) -> Vec<(String, u8)> {
+        if self.trigram_pair_count == 0 {
+            return Vec::new();
+        }
+        let (p2_node, p1_node) = match (self.word_node(prev2_word), self.word_node(prev_word)) {
+            (Some(a), Some(b)) => (a, b),
+            _ => return Vec::new(),
+        };
+        let pair_idx = match self.find_trigram_pair((p2_node, p1_node)) {
+            Some(idx) => idx,
+            None => return Vec::new(),
+        };
+        let run_off = self.trigram_run_start_off + pair_idx * 4;
+        let start =
+            u32::from_be_bytes(self.bytes[run_off..run_off + 4].try_into().unwrap()) as usize;
+        let end = u32::from_be_bytes(self.bytes[run_off + 4..run_off + 8].try_into().unwrap())
+            as usize;
+        let mut results = Vec::with_capacity(end - start);
+        for i in start..end {
+            let off = self.trigram_followers_off + i * 4;
+            let node = u32::from_be_bytes(self.bytes[off..off + 4].try_into().unwrap());
+            if let Some(w) = self.word_at(node) {
+                results.push((w, self.bytes[self.trigram_freqs_off + i]));
             }
         }
         results
