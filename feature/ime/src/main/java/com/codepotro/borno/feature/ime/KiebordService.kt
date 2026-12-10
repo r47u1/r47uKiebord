@@ -810,7 +810,15 @@ class KiebordService : InputMethodService() {
                         lastGestureCommittedWord = ""
                         isGestureAlternativeActive = false
                         voiceSessionTracker.reset()
-                        voiceInputManager.start(activeLayout.language)
+                        // Voice typing follows the অ toggle on Borno Phonetic:
+                        // Bangla output -> bn-BD recognition, English output
+                        // -> en-US. Other layouts keep their layout language.
+                        val voiceLanguage = if (activeLayout.id == KiebordPreferences.LAYOUT_BN_BORNO) {
+                            if (isPhoneticEnglishMode()) "en" else "bn"
+                        } else {
+                            activeLayout.language
+                        }
+                        voiceInputManager.start(voiceLanguage)
                     },
                     onDismissVoiceTyping = { voiceInputManager.stop() },
                     voiceTypingEnabled = preferencesState.voiceTypingEnabled,
