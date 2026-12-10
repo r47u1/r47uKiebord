@@ -57,6 +57,9 @@ object NativeEngine {
     external fun getSuggestions(prefix: String, lang: String, maxResults: Int): String
 
     @JvmStatic
+    external fun getSuggestionsWithContext(prefix: String, lang: String, maxResults: Int, prevWord: String): String
+
+    @JvmStatic
     external fun isWord(word: String, lang: String): Boolean
 
     @JvmStatic
@@ -311,10 +314,19 @@ object NativeEngine {
         }
     }
 
-    fun querySuggestions(prefix: String, lang: String, maxResults: Int = 5): List<String> {
+    fun querySuggestions(
+        prefix: String,
+        lang: String,
+        maxResults: Int = 5,
+        prevWord: String = ""
+    ): List<String> {
         if (!isLoaded) return emptyList()
         return try {
-            val raw = getSuggestions(prefix, lang, maxResults)
+            val raw = if (prevWord.isBlank()) {
+                getSuggestions(prefix, lang, maxResults)
+            } else {
+                getSuggestionsWithContext(prefix, lang, maxResults, prevWord.trim())
+            }
             if (raw.isEmpty()) emptyList() else raw.split("|").filter { it.isNotEmpty() }
         } catch (_: Throwable) {
             emptyList()
@@ -322,7 +334,9 @@ object NativeEngine {
     }
 
     fun queryNextWords(prevWord: String, lang: String, maxResults: Int = 3): List<String> {
-        if (!isLoaded || prevWord.isBlank()) return emptyList()
+        // Blank prevWord is allowed: the engine falls back to top unigrams
+        // (sentence start), so the prediction strip is never empty.
+        if (!isLoaded) return emptyList()
         return try {
             val raw = predictNextWords(prevWord.trim(), lang, maxResults)
             if (raw.isEmpty()) emptyList() else raw.split("|").filter { it.isNotEmpty() }

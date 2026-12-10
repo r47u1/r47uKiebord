@@ -48,6 +48,33 @@ pub extern "system" fn Java_com_codepotro_borno_feature_ime_NativeEngine_getSugg
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_codepotro_borno_feature_ime_NativeEngine_getSuggestionsWithContext(
+    mut env: JNIEnv,
+    _class: JClass,
+    prefix: JString,
+    lang: JString,
+    max_results: jint,
+    prev_word: JString,
+) -> jstring {
+    let prefix_str: String = match env.get_string(&prefix) {
+        Ok(s) => s.into(),
+        Err(_) => String::new(),
+    };
+    let lang_str: String = match env.get_string(&lang) {
+        Ok(s) => s.into(),
+        Err(_) => String::new(),
+    };
+    let prev_str: String = match env.get_string(&prev_word) {
+        Ok(s) => s.into(),
+        Err(_) => String::new(),
+    };
+
+    let limit = if max_results <= 0 { 5 } else { max_results as usize };
+    let result = dictionary::get_suggestions_with_context(&prefix_str, &lang_str, limit, &prev_str);
+    env.new_string(result).unwrap().into_raw()
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_codepotro_borno_feature_ime_NativeEngine_predictNextWords(
     mut env: JNIEnv,
     _class: JClass,

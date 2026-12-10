@@ -68,7 +68,7 @@ class UserDictionaryRepository internal constructor(private val baseDir: File) {
      * to learned status upon reaching MIN_LEARN_OCCURRENCES (>= 4).
      */
     fun recordWord(word: String, prevWord: String? = null, isGesture: Boolean = false) {
-        val cleanWord = word.trim()
+        val cleanWord = normalizeBengali(word.trim())
         if (cleanWord.length < MIN_LEARN_LENGTH || cleanWord.length > MAX_WORD_LENGTH) return
 
         // 1. Increment unigram frequency
@@ -82,7 +82,7 @@ class UserDictionaryRepository internal constructor(private val baseDir: File) {
         // 2. Increment bigram frequency if prevWord exists and meets minimum length
         var newBigramCount = 0
         if (!prevWord.isNullOrBlank()) {
-            val cleanPrev = prevWord.trim().lowercase()
+            val cleanPrev = normalizeBengali(prevWord.trim()).lowercase()
             if (cleanPrev.length >= MIN_LEARN_LENGTH && cleanPrev.length <= MAX_WORD_LENGTH) {
                 val nextMap = bigramFrequencies.computeIfAbsent(cleanPrev) { ConcurrentHashMap() }
                 nextMap.compute(cleanWord) { _, old ->
@@ -163,7 +163,7 @@ class UserDictionaryRepository internal constructor(private val baseDir: File) {
      * Guaranteed zero-allocation, sub-millisecond in-memory lookup.
      */
     fun getNextWords(prevWord: String, limit: Int = 5, filter: ((String) -> Boolean)? = null): List<String> {
-        val cleanPrev = prevWord.trim().lowercase()
+        val cleanPrev = normalizeBengali(prevWord.trim()).lowercase()
         if (cleanPrev.isEmpty()) return emptyList()
 
         val nextMap = bigramFrequencies[cleanPrev] ?: return emptyList()
@@ -186,7 +186,7 @@ class UserDictionaryRepository internal constructor(private val baseDir: File) {
      * Enables frequently typed custom words to appear in suggestion strip.
      */
     fun getCompletions(prefix: String, limit: Int = 5, filter: ((String) -> Boolean)? = null): List<String> {
-        val cleanPrefix = prefix.trim()
+        val cleanPrefix = normalizeBengali(prefix.trim())
         if (cleanPrefix.isEmpty()) return emptyList()
 
         val isLatin = cleanPrefix.all { it in 'a'..'z' || it in 'A'..'Z' }
@@ -229,7 +229,7 @@ class UserDictionaryRepository internal constructor(private val baseDir: File) {
      * Checks if a word exists as a verified learned word (>= 4 occurrences, >= 3 characters).
      */
     fun isLearned(word: String): Boolean {
-        val clean = word.trim()
+        val clean = normalizeBengali(word.trim())
         if (clean.length < MIN_LEARN_LENGTH) return false
         val count = wordFrequencies[clean] ?: 0
         if (count >= MIN_LEARN_OCCURRENCES) return true
@@ -423,6 +423,19 @@ class UserDictionaryRepository internal constructor(private val baseDir: File) {
     }
 
     companion object {
+        /**
+         * Normalizes decomposed Bengali nukta forms (য+়, ড+়, ঢ+়) to the
+         * precomposed codepoints (য়, ড়, ঢ়) used by the dictionary, so
+         * learned words match regardless of which keyboard typed them.
+         */
+        internal fun normalizeBengali(text: String): String {
+            if (!text.contains('\u09BC')) return text
+            return text
+                .replace("\u09AF\u09BC", "\u09DF")
+                .replace("\u09A1\u09BC", "\u09DC")
+                .replace("\u09A2\u09BC", "\u09DD")
+        }
+
         const val MIN_LEARN_LENGTH = 3
         const val MIN_LEARN_OCCURRENCES = 4
         private const val MAX_WORD_LENGTH = 64
