@@ -365,8 +365,23 @@ object NativeEngine {
         }
     }
 
+    // Single-entry cache: the composing-text provider and the suggestion
+    // strip both ask for ranked alternatives for the same raw input on
+    // every keystroke.
+    private var altCacheKey: String? = null
+    private var altCacheValue: List<String> = emptyList()
+
     fun queryTransliterationAlternatives(layoutId: String, rawInput: String): List<String> {
         if (rawInput.isBlank() || layoutId != "bn_borno") return emptyList()
+        val cacheKey = "$layoutId\u0000$rawInput"
+        if (altCacheKey == cacheKey) return altCacheValue
+        val result = queryTransliterationAlternativesUncached(layoutId, rawInput)
+        altCacheKey = cacheKey
+        altCacheValue = result
+        return result
+    }
+
+    private fun queryTransliterationAlternativesUncached(layoutId: String, rawInput: String): List<String> {
         if (isLoaded) {
             try {
                 val raw = getTransliterationAlternatives(layoutId, rawInput)

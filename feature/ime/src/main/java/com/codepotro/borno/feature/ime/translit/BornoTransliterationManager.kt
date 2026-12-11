@@ -28,6 +28,12 @@ open class GenericTransliterationManager(
     var isAutoCorrectEnabled: Boolean = true
 ) : TransliterationManager {
     var suggestionChoiceProvider: ((raw: String) -> String?)? = null
+    /**
+     * Dictionary-ranked transliteration candidate for [raw], used when the
+     * literal conversion is not a dictionary word but a ranked alternative
+     * is (shundor -> সুন্দর). Returns null to keep the literal conversion.
+     */
+    var rankedCandidateProvider: ((raw: String) -> String?)? = null
     protected val buffer = StringBuilder()
     private var cachedTransliteration: String = ""
     private var isTransliterationDirty: Boolean = false
@@ -46,12 +52,18 @@ open class GenericTransliterationManager(
             return customChoice
         }
         if (!NativeEngine.isAvailable()) return raw
-        val target = if (isAutoCorrectEnabled && (layoutId == "bn_borno" || layoutId == "bn_avro")) {
-            PhoneticAutoCorrect.lookup(raw) ?: raw
+        val corrected = if (isAutoCorrectEnabled && (layoutId == "bn_borno" || layoutId == "bn_avro")) {
+            PhoneticAutoCorrect.lookup(raw)
         } else {
-            raw
+            null
         }
-        return NativeEngine.transliterate(layoutId, target)
+        if (corrected == null) {
+            val ranked = rankedCandidateProvider?.invoke(raw)
+            if (!ranked.isNullOrEmpty()) {
+                return ranked
+            }
+        }
+        return NativeEngine.transliterate(layoutId, corrected ?: raw)
     }
 
     override fun handleCharacter(char: String): Boolean {

@@ -491,7 +491,9 @@ pub extern "system" fn Java_com_codepotro_borno_feature_ime_NativeEngine_getTran
     };
 
     if layout == "bn_borno" {
-        let alts = BornoPhonetic::suggest_transliterations(&input);
+        // Ranked by dictionary frequency + spelling distance so the
+        // strip leads with the most likely intended word.
+        let alts = BornoPhonetic::ranked_transliteration_candidates(&input, false);
         let joined = alts.join("|");
         env.new_string(joined).unwrap().into_raw()
     } else {

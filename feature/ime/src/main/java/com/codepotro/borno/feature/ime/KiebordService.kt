@@ -285,6 +285,26 @@ class KiebordService : InputMethodService() {
                     bornoSuggestionChoiceRepo.getChoice(raw)
                 } else null
             }
+            mgr.rankedCandidateProvider = { raw ->
+                // Promote the dictionary-ranked candidate into the
+                // composing text itself when the literal conversion is
+                // not a dictionary word (shundor -> সুন্দর while typing,
+                // so space commits the right word). Short inputs stay
+                // literal to avoid flicker mid-word.
+                if (activeLayout.id == KiebordPreferences.LAYOUT_BN_BORNO &&
+                    !isPhoneticEnglishMode() && raw.length >= 4 &&
+                    NativeEngine.isAvailable()
+                ) {
+                    val literal = NativeEngine.transliterate(activeLayout.id, raw)
+                    if (literal.isNotEmpty() && !containsLatinText(literal) &&
+                        !NativeEngine.isDictionaryWord(literal, "bn")
+                    ) {
+                        NativeEngine.queryTransliterationAlternatives(activeLayout.id, raw)
+                            .firstOrNull { it != literal && !containsLatinText(it) }
+                            ?.takeIf { NativeEngine.isDictionaryWord(it, "bn") }
+                    } else null
+                } else null
+            }
         }
         return transliterationManager
     }
@@ -1895,6 +1915,24 @@ class KiebordService : InputMethodService() {
         var wasComposing = false
         if (translitMgr.isComposing) {
             val word = translitMgr.currentTransliteration.trim()
+            // Personal roman -> Bangla learning: if the committed word
+            // came from a ranked/promoted candidate rather than the
+            // literal conversion, remember this spelling for next time.
+            val rawInput = translitMgr.currentRawInput.trim()
+            if (canLearnFromCurrentEditor() &&
+                preferencesState.bornoRememberSuggestionChoice &&
+                activeLayout.id == KiebordPreferences.LAYOUT_BN_BORNO &&
+                rawInput.length > BornoSuggestionChoiceRepository.MIN_RAW_LENGTH &&
+                word.isNotEmpty() && word != rawInput &&
+                ::bornoSuggestionChoiceRepo.isInitialized
+            ) {
+                val literal = if (NativeEngine.isAvailable()) {
+                    NativeEngine.transliterate(activeLayout.id, rawInput)
+                } else rawInput
+                if (word != literal) {
+                    bornoSuggestionChoiceRepo.recordChoice(rawInput, word)
+                }
+            }
             if (canLearnFromCurrentEditor() && word.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
                 val (prev2Word, prevWord) = getPrecedingWords(excludeComposing = true)
                 userDictionaryRepo.recordWord(word, prevWord.takeIf { it.isNotBlank() }, prev2Word.takeIf { it.isNotBlank() })
@@ -4819,10 +4857,34 @@ class KiebordService : InputMethodService() {
                     }
                 }
 
+                // Ranked by the engine (dictionary frequency + spelling
+                // distance), then boosted by previous-word context: an
+                // alternative that commonly follows the preceding words
+                // moves to the front.
                 val phoneticAlts = if (raw.isNotBlank() && activeLayout.id == KiebordPreferences.LAYOUT_BN_BORNO) {
-                    NativeEngine.queryTransliterationAlternatives(activeLayout.id, raw)
+                    val ranked = NativeEngine.queryTransliterationAlternatives(activeLayout.id, raw)
                         .filter { it.isNotEmpty() && it != primaryWord && !containsLatinText(it) }
+                    val (ctxPrev2, ctxPrev) = getPrecedingWords(excludeComposing = true)
+                    if (ctxPrev.isNotEmpty() && ranked.size > 1) {
+                        val followers = NativeEngine.queryNextWords(ctxPrev, "bn", 10, ctxPrev2)
+                        if (followers.isEmpty()) ranked
+                        else ranked.sortedBy { alt ->
+                            val idx = followers.indexOf(alt)
+                            if (idx >= 0) idx else followers.size + ranked.indexOf(alt)
+                        }
+                    } else ranked
                 } else emptyList()
+
+                // Best dictionary alternative: if the exact conversion is
+                // not a dictionary word but a ranked alternative is, that
+                // alternative is promoted over the literal conversion
+                // (shundor -> সুন্দর, jabo -> যাবো, dhonnobad -> ধন্যবাদ).
+                val bestAlt = phoneticAlts.firstOrNull { alt ->
+                    userDictionaryRepo.isLearned(alt) || NativeEngine.isDictionaryWord(alt, "bn")
+                }
+                if (bestAlt != null && list.none { it.text == bestAlt }) {
+                    list.add(SuggestionCandidate(text = bestAlt, isPrimary = false, rawInput = raw))
+                }
 
                 // 3. User learned words matching primary transliteration prefix or phonetic alternatives
                 // Prioritize personalized learned vocabulary immediately after primary transliteration (like in English)
@@ -4891,15 +4953,18 @@ class KiebordService : InputMethodService() {
                 // If the exact transliteration is not a dictionary word and a
                 // strong completion exists, the completion takes the primary
                 // slot (personal shortcuts and remembered choices still win).
+                val primaryIsDictWord = primaryWord.isNotEmpty() &&
+                    NativeEngine.isDictionaryWord(primaryWord, "bn")
+                val promoteAlt = if (!primaryIsDictWord) bestAlt else null
                 val demotePrimary = personalShortcuts.isEmpty() &&
                     !isBornoRememberedChoice &&
                     primaryWord.isNotEmpty() &&
-                    dictMatches.isNotEmpty() &&
-                    !NativeEngine.isDictionaryWord(primaryWord, "bn")
+                    (dictMatches.isNotEmpty() || promoteAlt != null) &&
+                    !primaryIsDictWord
                 val ordered = SuggestionOrdering.orderComposingCandidates(
                     candidates = list,
                     primaryText = primaryWord,
-                    dictTexts = dictMatches,
+                    dictTexts = listOfNotNull(promoteAlt) + dictMatches,
                     demotePrimary = demotePrimary,
                     secondText = if (preferencesState.bengaliShowRawInputCandidate) raw else null
                 ).toMutableList()

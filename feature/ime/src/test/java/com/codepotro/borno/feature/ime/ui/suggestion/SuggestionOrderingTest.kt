@@ -120,4 +120,25 @@ class SuggestionOrderingTest {
         )
         assertEquals(candidates, ordered)
     }
+
+    @Test
+    fun rankedAlternativePromotedOverNonDictLiteral() {
+        // shundor: literal শুন্দর is not a dictionary word, ranked
+        // alternative সুন্দর is, so it leads the strip; raw stays second.
+        val candidates = listOf(
+            cand("shundor"),
+            cand("শুন্দর", primary = true),
+            cand("সুন্দর"),
+            cand("শুন্দরী")
+        )
+        val ordered = SuggestionOrdering.orderComposingCandidates(
+            candidates = candidates,
+            primaryText = "শুন্দর",
+            dictTexts = listOf("সুন্দর", "শুন্দরী"),
+            demotePrimary = true,
+            secondText = "shundor"
+        )
+        assertEquals(listOf("সুন্দর", "shundor", "শুন্দর"), ordered.take(3).map { it.text })
+        assertTrue(ordered[0].isPrimary)
+    }
 }
