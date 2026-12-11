@@ -1306,6 +1306,219 @@ impl BornoPhonetic {
 
         results
     }
+
+    /// One-step roman spelling variants for common Bangla phonetic
+    /// ambiguities that a single deterministic conversion cannot resolve:
+    /// শ/স (sh/s), চ/ছ (c/ch), ভ/ব (bh/v), ফ (ph/f), ক্ষ (kh/kkh),
+    /// জ্ঞ (gy/jNG), inherent-vowel (o) insertion between consonants
+    /// (amra -> amora = আমরা), a/o inherent-vowel confusion
+    /// (sandhyay -> sondhyay = সন্ধ্যায়), doubled consonants, য়/য, etc.
+    fn roman_variant_steps(input: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut push = |s: String, out: &mut Vec<String>| {
+            if s != input && !s.is_empty() && !out.contains(&s) {
+                out.push(s);
+            }
+        };
+
+        const SWAPS: &[(&str, &str)] = &[
+            ("sh", "s"), ("sh", "Sh"), ("sh", "sw"), ("chh", "ch"),
+            ("ch", "c"), ("c", "ch"), ("c", "k"), ("bh", "v"),
+            ("v", "bh"), ("ph", "f"), ("f", "ph"), ("kh", "kkh"),
+            ("gy", "jNG"), ("sch", "sk"), ("cl", "kl"), ("tion", "shon"),
+            ("oo", "u"), ("ee", "i"), ("aa", "a"), ("nno", "nyo"),
+            ("nna", "nya"), ("z", "j"), ("j", "z"), ("y", "i"),
+            ("ri", "rri"), ("rri", "ri"), ("ou", "OU"), ("oi", "OI"),
+            ("w", "bh"), ("th", "t"), ("th", "Th"), ("s", "ch"),
+            ("c", "s"), ("be", "bya"), ("ss", "sw"), ("kko", "kyo"),
+            ("llo", "lyo"), ("oi", "oy"), ("io", "iyo"), ("tt", "TT"),
+            ("dd", "DD"), ("nn", "NN"), ("jo", "jyo"), ("ja", "jya"),
+            ("lh", "l"), ("ge", "j"), ("le", "el"),
+        ];
+        for (from, to) in SWAPS {
+            if input.contains(from) {
+                push(input.replace(from, to), &mut out);
+                // Also replace each occurrence individually.
+                let mut start = 0;
+                while let Some(pos) = input[start..].find(from) {
+                    let at = start + pos;
+                    let mut v = String::with_capacity(input.len() + to.len());
+                    v.push_str(&input[..at]);
+                    v.push_str(to);
+                    v.push_str(&input[at + from.len()..]);
+                    push(v, &mut out);
+                    start = at + from.len();
+                }
+            }
+        }
+        // s -> sh where the s is not already part of "sh".
+        {
+            let chars: Vec<char> = input.chars().collect();
+            for i in 0..chars.len() {
+                if chars[i] == 's' && chars.get(i + 1) != Some(&'h') {
+                    let mut v: String = chars[..=i].iter().collect();
+                    v.push('h');
+                    v.extend(&chars[i + 1..]);
+                    push(v, &mut out);
+                }
+            }
+        }
+
+        let chars: Vec<char> = input.chars().collect();
+        let len = chars.len();
+        // Single-letter flips (case-sensitive phoneme pairs + vowel quality).
+        for i in 0..len {
+            let flips: &[char] = match chars[i] {
+                't' => &['T'], 'T' => &['t'], 'd' => &['D'], 'D' => &['d'],
+                'n' => &['N'], 'N' => &['n'], 's' => &['S'], 'S' => &['s'],
+                'r' => &['R'], 'R' => &['r'], 'i' => &['I'], 'I' => &['i'],
+                'u' => &['U'], 'U' => &['u'], 'o' => &['O', 'u'],
+                'O' => &['o'], 'e' => &['a'], 'a' => &['e', 'o', 'A'],
+                'j' => &['y'], 'y' => &['j'],
+                _ => &[],
+            };
+            for &f in flips {
+                let mut alt = chars.clone();
+                alt[i] = f;
+                push(alt.into_iter().collect(), &mut out);
+            }
+        }
+        // Doubled consonant -> single (baccha -> bacha pattern family).
+        for i in 1..len {
+            if chars[i] == chars[i - 1] && !"aeiouAEIOU".contains(chars[i]) {
+                let mut alt = chars.clone();
+                alt.remove(i);
+                push(alt.into_iter().collect(), &mut out);
+            }
+        }
+        // Inherent-vowel insertion: break a consonant cluster with 'o'
+        // (amra -> amora, kalke -> kaloke, komla -> komola). Skip positions
+        // inside a digraph (sh/ch/bh/ph/kh/gh/jh/dh/th/ng).
+        let is_cons = |c: char| "bcdfgjklmnpqrstvwxzBCDFGJKLMNPQRSTVWXZ".contains(c);
+        for i in 1..len {
+            if is_cons(chars[i - 1]) && is_cons(chars[i]) {
+                let pair: String = chars[i - 1..=i].iter().collect();
+                if ["sh", "ch", "bh", "ph", "kh", "gh", "jh", "dh", "th", "ng", "Sh", "Th", "Dh"]
+                    .contains(&pair.as_str())
+                {
+                    continue;
+                }
+                let mut alt = chars.clone();
+                alt.insert(i, 'o');
+                push(alt.into_iter().collect(), &mut out);
+            }
+        }
+        // Bishorgo (ঃ) insertion after a vowel: dukkho -> duffkho = দুঃখ.
+        for i in 1..len {
+            if "aeiou".contains(chars[i - 1])
+                && ((chars[i] == 'k' && chars.get(i + 1) == Some(&'h')) || i == len - 1)
+            {
+                let mut alt = chars.clone();
+                alt.insert(i, 'f');
+                alt.insert(i, 'f');
+                push(alt.into_iter().collect(), &mut out);
+            }
+        }
+        // Drop a trailing vowel (kadha -> kadh = কাঁধ family).
+        if len > 3 && (chars[len - 1] == 'a' || chars[len - 1] == 'o') {
+            push(chars[..len - 1].iter().collect(), &mut out);
+        }
+        out
+    }
+
+    /// Transliteration candidates ranked for the suggestion strip.
+    ///
+    /// Candidate generation is a small beam search over roman spelling
+    /// variants (up to three spelling-change steps: shundor -> sundor,
+    /// valobasha -> bhalobasa -> ভালোবাসা, chottogram -> coTTogram),
+    /// guided by the Bangla dictionary: dictionary words score by corpus
+    /// frequency, the exact conversion gets a bonus so it stays first
+    /// when it is a real word, and each spelling step costs points.
+    /// This surfaces সুন্দর / যাবো / ধন্যবাদ above the literal conversion
+    /// when the literal form is not a dictionary word.
+    pub fn ranked_transliteration_candidates(input: &str, is_avro: bool) -> Vec<String> {
+        if input.trim().is_empty() {
+            return Vec::new();
+        }
+        let canonical = Self::convert_mode(input, is_avro);
+        let dict = crate::dictionary::get_bn_binary_dict();
+        let canon_len = canonical.chars().count() as i32;
+        let score = |text: &str, dist: u8| -> i32 {
+            let mut s: i32 = 0;
+            if let Some(dict) = dict {
+                if dict.contains_word(text) {
+                    s += 120 + dict.word_freq(text) as i32;
+                }
+            }
+            if text == canonical {
+                s += 45;
+            }
+            s -= dist as i32 * 18;
+            s -= (text.chars().count() as i32 - canon_len).abs() * 2;
+            s
+        };
+
+        // candidate text -> minimum spelling-change distance
+        let mut dist: std::collections::HashMap<String, u8> = std::collections::HashMap::new();
+        let mut note = |text: String, d: u8, dist: &mut std::collections::HashMap<String, u8>| {
+            if !text.is_empty() {
+                let e = dist.entry(text).or_insert(d);
+                if d < *e {
+                    *e = d;
+                }
+            }
+        };
+        note(canonical.clone(), 0, &mut dist);
+        for alt in Self::suggest_transliterations_mode(input, is_avro) {
+            note(alt, 1, &mut dist);
+        }
+
+        // Fast path: when the exact conversion is already a dictionary
+        // word, alternatives are just strip filler, so search shallower.
+        let canonical_is_word = dict.map(|d| d.contains_word(&canonical)).unwrap_or(false);
+        let (beam, rounds): (usize, u8) = if canonical_is_word { (16, 2) } else { (32, 3) };
+        let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
+        visited.insert(input.to_string());
+        let mut frontier: Vec<String> = vec![input.to_string()];
+        for round in 1..=rounds {
+            let mut next: Vec<String> = Vec::new();
+            for roman in &frontier {
+                for variant in Self::roman_variant_steps(roman) {
+                    if visited.insert(variant.clone()) {
+                        note(Self::convert_mode(&variant, is_avro), round, &mut dist);
+                        next.push(variant);
+                    }
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            // Keep the most promising roman variants for the next round,
+            // judged by how their conversion scores right now.
+            let mut scored_next: Vec<(i32, String)> = next
+                .into_iter()
+                .map(|roman| {
+                    let text = Self::convert_mode(&roman, is_avro);
+                    (score(&text, round), roman)
+                })
+                .collect();
+            scored_next.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            scored_next.truncate(beam);
+            frontier = scored_next.into_iter().map(|(_, roman)| roman).collect();
+        }
+
+        let mut scored: Vec<(i32, u8, String)> = dist
+            .into_iter()
+            .map(|(text, d)| (score(&text, d), d, text))
+            .collect();
+        scored.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| a.1.cmp(&b.1))
+                .then_with(|| a.2.cmp(&b.2))
+        });
+        scored.truncate(24);
+        scored.into_iter().map(|(_, _, text)| text).collect()
+    }
 }
 
 pub struct BornoPhoneticTransliterator;
@@ -1530,6 +1743,37 @@ mod tests {
         assert_eq!(BornoPhonetic::convert("uৎsob"), "উৎসব");
         assert_eq!(BornoPhonetic::convert("duঃkho"), "দুঃখ");
         assert_eq!(BornoPhonetic::convert("hoThaৎ"), "হঠাৎ");
+    }
+
+    #[test]
+    fn test_ranked_transliteration_candidates() {
+        // Dictionary-ranked candidates: the intended word leads even when
+        // the literal conversion is not a dictionary word.
+        for (roman, expected) in [
+            ("shundor", "সুন্দর"),
+            ("dhonnobad", "ধন্যবাদ"),
+            ("valobasha", "ভালোবাসা"),
+            ("amra", "আমরা"),
+            ("khoma", "ক্ষমা"),
+            ("thanda", "ঠান্ডা"),
+            ("jabo", "যাবো"),
+            ("kemon", "কেমন"),
+        ] {
+            let ranked = BornoPhonetic::ranked_transliteration_candidates(roman, false);
+            assert_eq!(
+                ranked.first().map(|s| s.as_str()),
+                Some(expected),
+                "{roman} ranked: {ranked:?}"
+            );
+        }
+        // ভাল is itself a dictionary word, so bhalo keeps it first with
+        // ভালো right behind it in the strip.
+        let ranked = BornoPhonetic::ranked_transliteration_candidates("bhalo", false);
+        assert!(ranked.iter().take(3).any(|w| w == "ভালো"), "bhalo ranked: {ranked:?}");
+        // Exact dictionary conversion stays first.
+        let ranked = BornoPhonetic::ranked_transliteration_candidates("ami", false);
+        assert_eq!(ranked.first().map(|s| s.as_str()), Some("আমি"));
+        assert!(BornoPhonetic::ranked_transliteration_candidates("", false).is_empty());
     }
 
     #[test]
