@@ -283,7 +283,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         val target = intent.getStringExtra("navigate_to")
-            ?: if (intent.action == "com.codepotro.borno.kiebord.action.THEMES") "themes" else null
+            ?: if (intent.action == "$packageName.action.THEMES") "themes" else null
         val prefillPhrase = intent.getStringExtra("prefill_phrase")
         if (!prefillPhrase.isNullOrBlank()) {
             pendingDictPrefillPhrase = prefillPhrase
@@ -345,7 +345,7 @@ fun KiebordSettingsApp(
     var currentScreen by remember {
         val target = navigationTarget
             ?: (context as? android.app.Activity)?.intent?.getStringExtra("navigate_to")
-            ?: if ((context as? android.app.Activity)?.intent?.action == "com.codepotro.borno.kiebord.action.THEMES") "themes" else null
+            ?: if ((context as? android.app.Activity)?.intent?.action == "${context.packageName}.action.THEMES") "themes" else null
         val initial = when {
             target == "main" -> SettingsScreen.Main
             target == "layouts" -> SettingsScreen.KeyboardLayouts
@@ -890,3 +890,4 @@ fun KiebordSettingsApp(
         }
     }
 }
+
